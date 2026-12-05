@@ -183,7 +183,7 @@ Made-up people have Russian names in Russian and English ones elsewhere.
 
 ## Translations
 
-The site's 13 languages. The key is the Russian text in the code,
+The site's 14 languages. The key is the Russian text in the code,
 `tr("Книга")`, so there is no `ru.json`; `{site}`-style placeholders are
 kept as is. Texts shared with the Mac and web apps are taken from their
 dictionaries, so the same thing reads the same everywhere: «Кому-нибудь на

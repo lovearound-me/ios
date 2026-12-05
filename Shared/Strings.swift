@@ -8,7 +8,7 @@ import Foundation
 ///     tr("{name} — улетело ♥", ["name": "Аня"])
 enum Strings {
     /// The site's languages, in its order.
-    static let languages = ["en", "es", "pt", "de", "fr", "it", "pl", "tr", "uk", "ru", "id", "ko", "zh"]
+    static let languages = ["en", "es", "pt", "de", "fr", "it", "pl", "tr", "uk", "be", "ru", "id", "ko", "zh"]
 
     static let lang: String = {
         for preferred in Locale.preferredLanguages {

@@ -67,7 +67,7 @@ targets:
       properties:
         CFBundleDisplayName: Love Around
         CFBundleDevelopmentRegion: en
-        CFBundleLocalizations: [en, es, pt, de, fr, it, pl, tr, uk, ru, id, ko, zh]
+        CFBundleLocalizations: [en, es, pt, de, fr, it, pl, tr, uk, be, ru, id, ko, zh]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # Other ways Siri may hear the name, Russian Siri above all.
@@ -136,7 +136,7 @@ targets:
       properties:
         CFBundleDisplayName: Love Around
         CFBundleDevelopmentRegion: en
-        CFBundleLocalizations: [en, es, pt, de, fr, it, pl, tr, uk, ru, id, ko, zh]
+        CFBundleLocalizations: [en, es, pt, de, fr, it, pl, tr, uk, be, ru, id, ko, zh]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -176,7 +176,7 @@ targets:
       properties:
         CFBundleDisplayName: Love Around
         CFBundleDevelopmentRegion: en
-        CFBundleLocalizations: [en, es, pt, de, fr, it, pl, tr, uk, ru, id, ko, zh]
+        CFBundleLocalizations: [en, es, pt, de, fr, it, pl, tr, uk, be, ru, id, ko, zh]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -211,7 +211,7 @@ targets:
         CFBundleDisplayName: Love Around
         # The site's languages: system parts (the Apple button, alerts) follow them too.
         CFBundleDevelopmentRegion: en
-        CFBundleLocalizations: [en, es, pt, de, fr, it, pl, tr, uk, ru, id, ko, zh]
+        CFBundleLocalizations: [en, es, pt, de, fr, it, pl, tr, uk, be, ru, id, ko, zh]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKApplication: true
@@ -259,7 +259,7 @@ targets:
       properties:
         CFBundleDisplayName: Love Around
         CFBundleDevelopmentRegion: en
-        CFBundleLocalizations: [en, es, pt, de, fr, it, pl, tr, uk, ru, id, ko, zh]
+        CFBundleLocalizations: [en, es, pt, de, fr, it, pl, tr, uk, be, ru, id, ko, zh]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:

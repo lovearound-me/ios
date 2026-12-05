@@ -17,9 +17,9 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.join(ROOT, "i18n")
 # No ru.json: the keys are the Russian texts, and the watch has no plurals yet.
-LANGS = ["en", "es", "pt", "de", "fr", "it", "pl", "tr", "uk", "id", "ko", "zh"]
+LANGS = ["en", "es", "pt", "de", "fr", "it", "pl", "tr", "uk", "be", "id", "ko", "zh"]
 CATEGORIES = {
-    "ru": {"one", "few", "many"}, "uk": {"one", "few", "many"}, "pl": {"one", "few", "many"},
+    "ru": {"one", "few", "many"}, "uk": {"one", "few", "many"}, "be": {"one", "few", "many"}, "pl": {"one", "few", "many"},
     "id": {"other"}, "ko": {"other"}, "zh": {"other"},
 }
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
