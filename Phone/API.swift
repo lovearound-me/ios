@@ -79,6 +79,8 @@ struct DeviceChange {
     /// `.some(nil)` turns quiet hours off.
     var quietHours: QuietHours??
     var book: DeviceBook?
+    /// A phone's pause; `.some(nil)` lifts it.
+    var pausedUntil: Date??
 
     var body: [String: Any] {
         var body: [String: Any] = [:]
@@ -86,6 +88,9 @@ struct DeviceChange {
         if let name { body["name"] = name }
         if let capabilities { body["capabilities"] = capabilities }
         if let acceptAnyone { body["accept_anyone"] = acceptAnyone }
+        if let pausedUntil {
+            body["paused_until"] = pausedUntil.map { ISO8601DateFormatter().string(from: $0) } ?? NSNull()
+        }
         if let quietHours {
             if let hours = quietHours {
                 body["quiet_hours"] = ["from": hours.from, "to": hours.to, "tz": hours.tz]
@@ -103,6 +108,7 @@ struct DeviceChange {
         if let acceptAnyone { device.accept_anyone = acceptAnyone }
         if let quietHours { device.quiet_hours = quietHours }
         if let book { device.book = book }
+        if let pausedUntil { device.paused_until = pausedUntil.map { ISO8601DateFormatter().string(from: $0) } }
         return device
     }
 }
@@ -121,6 +127,8 @@ struct PairingCard: Codable, Equatable {
 
 enum APIError: LocalizedError {
     case status(Int, String)
+    /// 429: a limit; how many seconds until it lets go, when the server said.
+    case limited(Int?)
     case network
 
     /// A 13th close person: «Рядом» holds 12.
@@ -131,26 +139,40 @@ enum APIError: LocalizedError {
 
     var status: Int {
         if case .status(let code, _) = self { return code }
+        if case .limited = self { return 429 }
         return 0
     }
 
     /// The server's `code`, for programs: "offline", "too_many", "no_about".
     var code: String {
         if case .status(_, let text) = self { return text }
+        if case .limited = self { return "too_many" }
         return ""
+    }
+
+    /// «Слишком много попыток, попробуй через минуту / несколько минут / час»:
+    /// by the server's `retry_after`, an hour when it is not known.
+    static func tooMany(_ seconds: Int?) -> String {
+        guard let seconds else { return tr("Слишком много попыток, попробуй через час") }
+        if seconds <= 90 { return tr("Слишком много попыток, попробуй через минуту") }
+        if seconds <= 20 * 60 { return tr("Слишком много попыток, попробуй через несколько минут") }
+        return tr("Слишком много попыток, попробуй через час")
     }
 
     var errorDescription: String? {
         if case .network = self { return tr("Нет связи, проверь интернет") }
+        if case .limited(let seconds) = self { return Self.tooMany(seconds) }
         if case .status(400, "that is your own invite") = self { return tr("Это твоя собственная ссылка") }
         if case .status(400, "not an invite code") = self { return tr("Не похоже на ссылку-приглашение") }
         if case .status(400, "too many contacts") = self { return tr("В списке уже 200 человек") }
         if tooManyClose { return tr("Рядом уже 12 человек: сначала убери кого-нибудь.") }
+        if case .status(409, "too_many_devices") = self { return tr("Устройств уже много, отключи лишние") }
+        // A new token for a device paired by code: it has none of its own.
+        if case .status(409, "no_token") = self { return tr("Подключи заново по коду") }
         switch status {
         case 401: return tr("Сервер не принял вход, попробуй чуть позже")
         case 404: return tr("Не нашли")
         case 409: return tr("Уже есть в списке")
-        case 429: return tr("Слишком много попыток, попробуй через час")
         default: return tr("Сервер не ответил, попробуй ещё раз")
         }
     }
@@ -292,7 +314,22 @@ final class API {
         _ = try await request("POST", "v1/pairing/confirm", body: ["code": code])
     }
 
-    /// Where this iPhone's notifications go, and when not (docs/schema.md,
+    /// This iPhone as a device of the account (kind `ios`): no token, it
+    /// signs in as its person.
+    func makePhone(name: String) async throws -> Device {
+        struct Created: Codable { let device: Device }
+        let body: [String: Any] = ["kind": "ios", "name": name, "capabilities": ["receive"]]
+        return try decode(Created.self, try await request("POST", "v1/devices", body: body)).device
+    }
+
+    /// Apple's address of this iPhone for its own device; the server drops
+    /// the one an older build gave with `PUT /v1/push`.
+    func putDevicePush(_ id: String, token: String, sandbox: Bool) async throws {
+        _ = try await request("PUT", "v1/devices/\(id)/push", body: ["token": token, "sandbox": sandbox])
+    }
+
+    /// Before this iPhone had a device of its own (and when it can't make
+    /// one): where its notifications go, and when not (docs/schema.md,
     /// /v1/push). The token is Apple's address of the app on this iPhone.
     func putPush(token: String, sandbox: Bool, anyone: Bool, pausedUntil: Date?, quietHours: QuietHours?) async throws {
         var body: [String: Any] = ["token": token, "sandbox": sandbox, "anyone": anyone]
@@ -337,9 +374,15 @@ final class API {
             }
             guard (200..<300).contains(status) else {
                 let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                if status == 429 {
+                    // The body first: the header is the same, and older servers sent only it.
+                    let header = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) }
+                    throw APIError.limited((json?["retry_after"] as? NSNumber)?.intValue ?? header)
+                }
                 // `error` is for people and may change; the texts matched in
                 // APIError are the old ones, kept. `code` is for programs.
-                let known = ["offline", "no_about", "phone_link", "server_link", "too_many", "bad_value", "no_send"]
+                let known = ["offline", "no_about", "phone_link", "server_link", "too_many", "bad_value", "no_send",
+                             "too_many_devices", "no_token"]
                 if let code = json?["code"] as? String, known.contains(code) {
                     throw APIError.status(status, code)
                 }

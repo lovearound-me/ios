@@ -276,7 +276,9 @@ final class ConnectFlow: ObservableObject {
     }
 
     private func message(_ error: Error) -> String {
-        if case APIError.status(409, "too many devices") = error { return tr("Устройств уже много, отключи лишние") }
+        if case APIError.status(409, let code) = error, ["too many devices", "too_many_devices"].contains(code) {
+            return tr("Устройств уже много, отключи лишние")
+        }
         return (error as? LocalizedError)?.errorDescription ?? tr("Не получилось, попробуй ещё раз")
     }
 

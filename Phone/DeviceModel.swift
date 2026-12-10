@@ -331,8 +331,8 @@ extension AppModel {
             var code = 202
             do {
                 try await api.signal(to: to)
-            } catch APIError.status(let status, _) {
-                code = status
+            } catch let error as APIError where error.status != 0 {
+                code = error.status
             } catch {
                 code = -1
             }

@@ -391,7 +391,7 @@ final class PhoneDemoUITests: XCTestCase {
     func testDeviceCardQuietHoursOff() {
         let app = XCUIApplication.russian(demo: "toys")
         app.openTab("Устройства")
-        let lamp = app.element("device-d2")
+        let lamp = app.scrolledTo("device-d2")
         XCTAssertTrue(lamp.waitForExistence(timeout: 5))
         lamp.tap()
         let who = app.element("deviceWho")
@@ -415,7 +415,7 @@ final class PhoneDemoUITests: XCTestCase {
     func testDeviceCanDoNothing() {
         let app = XCUIApplication.russian(demo: "toys")
         app.openTab("Устройства")
-        let watch = app.element("device-d1")
+        let watch = app.scrolledTo("device-d1")
         XCTAssertTrue(watch.waitForExistence(timeout: 5))
         watch.tap()
         let does = app.element("deviceDoes")
@@ -573,6 +573,18 @@ final class PhoneDemoUITests: XCTestCase {
         XCTAssertTrue(app.alerts["Убрать «iPhone» из списка?"].waitForExistence(timeout: 5))
     }
 
+    /// This iPhone's own device: «это устройство», and nothing to remove it.
+    func testOwnDeviceHasNoRemoval() {
+        let app = XCUIApplication.russian(demo: "toys")
+        app.openTab("Устройства")
+        let own = app.element("device-a0")
+        XCTAssertTrue(own.waitForExistence(timeout: 5))
+        XCTAssertTrue(own.label.contains("iPhone · это устройство"), own.label)
+        own.tap()
+        XCTAssertTrue(app.switches["deviceReceive"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.element("removeDevice").exists)
+    }
+
     /// A computer stops getting hearts with one switch.
     func testComputerReceiveOff() {
         let app = XCUIApplication.russian(demo: "deviceComputer")
@@ -612,7 +624,7 @@ final class PhoneDemoUITests: XCTestCase {
     func testNoComingSoonAndPagesAreLinked() {
         let app = XCUIApplication.russian(demo: "toys")
         app.openTab("Устройства")
-        XCTAssertTrue(app.element("device-d2").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.scrolledTo("device-d2").waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["скоро"].exists)
         app.openTab("Настройки")
         XCTAssertTrue(app.element("settingsPrivacy").waitForExistence(timeout: 5))
@@ -670,6 +682,17 @@ extension XCUIApplication {
             Thread.sleep(forTimeInterval: 0.3)
         }
         return all.firstMatch
+    }
+
+    /// A row further down «Устройства»: the list makes rows only as they
+    /// come on screen.
+    func scrolledTo(_ id: String) -> XCUIElement {
+        let row = element(id)
+        _ = row.waitForExistence(timeout: 3)
+        for _ in 0..<6 where !(row.exists && row.isHittable) {
+            swipeUp()
+        }
+        return row
     }
 
     /// «Устройства» → «Подключить устройство»: the three ways in, under

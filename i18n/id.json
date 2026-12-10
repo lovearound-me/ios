@@ -530,5 +530,9 @@
   "приложение открывали {ago}": "aplikasi dibuka {ago}",
   "принимает": "menerima",
   "принимает и отправляет": "menerima dan mengirim",
-  "сердечки приходят уведомлением": "hati datang sebagai notifikasi"
+  "сердечки приходят уведомлением": "hati datang sebagai notifikasi",
+  "Слишком много попыток, попробуй через минуту": "Terlalu banyak percobaan, coba lagi dalam satu menit",
+  "Слишком много попыток, попробуй через несколько минут": "Terlalu banyak percobaan, coba lagi dalam beberapa menit",
+  "это устройство": "perangkat ini",
+  "Подключи заново по коду": "Hubungkan lagi dengan kode"
 }

@@ -530,5 +530,9 @@
   "приложение открывали {ago}": "uygulama {ago} açıldı",
   "принимает": "alıyor",
   "принимает и отправляет": "alıyor ve gönderiyor",
-  "сердечки приходят уведомлением": "kalpler bildirim olarak gelir"
+  "сердечки приходят уведомлением": "kalpler bildirim olarak gelir",
+  "Слишком много попыток, попробуй через минуту": "Çok fazla deneme, bir dakika sonra tekrar dene",
+  "Слишком много попыток, попробуй через несколько минут": "Çok fazla deneme, birkaç dakika sonra tekrar dene",
+  "это устройство": "bu cihaz",
+  "Подключи заново по коду": "Kodla yeniden bağla"
 }

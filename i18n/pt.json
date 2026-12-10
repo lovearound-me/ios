@@ -530,5 +530,9 @@
   "приложение открывали {ago}": "app aberto {ago}",
   "принимает": "recebe",
   "принимает и отправляет": "recebe e envia",
-  "сердечки приходят уведомлением": "os corações chegam como notificações"
+  "сердечки приходят уведомлением": "os corações chegam como notificações",
+  "Слишком много попыток, попробуй через минуту": "Tentativas demais, tente de novo daqui a um minuto",
+  "Слишком много попыток, попробуй через несколько минут": "Tentativas demais, tente de novo daqui a alguns minutos",
+  "это устройство": "este dispositivo",
+  "Подключи заново по коду": "Conecte de novo com um código"
 }

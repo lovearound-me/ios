@@ -34,12 +34,16 @@ struct ToysView: View {
                 ForEach(Kinds.groups(model.devices), id: \.0) { group, devices in
                     Section {
                         ForEach(devices) { device in
+                            let own = device.id == model.ownDeviceID
                             NavigationLink(value: device.id) {
-                                DeviceRow(device: device)
+                                DeviceRow(device: device, own: own)
                             }
                             .accessibilityIdentifier("device-" + device.id)
                             .swipeActions {
-                                Button(RemovalWords(device).button, role: .destructive) { removing = device }
+                                // This iPhone itself: it would come back at once.
+                                if !own {
+                                    Button(RemovalWords(device).button, role: .destructive) { removing = device }
+                                }
                             }
                         }
                     } header: {
@@ -123,6 +127,8 @@ extension ToysView {
 /// A row of «Устройства»: the icon, the name, «<kind name> · <status>».
 struct DeviceRow: View {
     let device: Device
+    /// The device this iPhone is: «это устройство».
+    var own = false
 
     var body: some View {
         HStack(spacing: 14) {
@@ -135,7 +141,7 @@ struct DeviceRow: View {
                 Text(device.name)
                     .font(.app(17))
                     .foregroundStyle(Theme.ink)
-                (Text(Kinds.info(device.kind).name + " · ").foregroundColor(Theme.muted) + DeviceRow.text(Kinds.status(device)))
+                (Text(Kinds.info(device.kind).name + " · ").foregroundColor(Theme.muted) + DeviceRow.text(Kinds.status(device, own: own)))
                     .font(.app(13))
             }
         }
@@ -321,7 +327,6 @@ struct PairView: View {
     private func message(_ error: Error) -> String {
         let status = (error as? APIError)?.status
         if status == 404 { return tr("Такого кода нет или он устарел. Проверь цифры или попроси у устройства новый.") }
-        if status == 429 { return tr("Слишком много попыток, попробуй через час") }
         return (error as? LocalizedError)?.errorDescription ?? tr("Не получилось, попробуй ещё раз")
     }
 
@@ -447,7 +452,7 @@ struct BoardView: View {
             defer { busy = false }
             do {
                 token = try await model.addBoard(name: name.trimmingCharacters(in: .whitespaces), capabilities: caps)
-            } catch APIError.status(409, "too many devices") {
+            } catch APIError.status(409, let code) where ["too many devices", "too_many_devices"].contains(code) {
                 problem = tr("Устройств уже много, отключи лишние")
             } catch {
                 problem = (error as? LocalizedError)?.errorDescription ?? tr("Не получилось, попробуй ещё раз")

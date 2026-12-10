@@ -123,7 +123,10 @@ struct DeviceCard: View {
                  : tr("На телефоне видна вся книга. Звук и вибрация — в настройках самого телефона."))
         }
         .listRowBackground(Theme.field)
-        removeSection(device)
+        // This iPhone's own card: taken off, it would come back at once.
+        if id != model.ownDeviceID {
+            removeSection(device)
+        }
     }
 
     private func removeSection(_ device: Device) -> some View {
@@ -350,6 +353,8 @@ struct DeviceCard: View {
         Task {
             do {
                 token = try await model.newDeviceToken(device)
+            } catch let error as APIError where error.code == "no_token" || error.status == 429 {
+                model.show(error.localizedDescription, failed: true)
             } catch {
                 model.show(tr("Не получилось, попробуй ещё раз"), failed: true)
             }

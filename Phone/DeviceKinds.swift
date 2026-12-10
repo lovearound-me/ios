@@ -74,6 +74,8 @@ enum Kinds {
     static func ago(_ date: Date, now: Date = Date()) -> String {
         let formatter = RelativeDateTimeFormatter()
         formatter.locale = Locale(identifier: Strings.lang)
+        // «сейчас», not «через 0 секунд», for a moment ago.
+        formatter.dateTimeStyle = .named
         return formatter.localizedString(for: min(date, now), relativeTo: now)
     }
 
@@ -100,8 +102,10 @@ enum Kinds {
         }
     }
 
-    /// What follows «<kind name> · » in the list: the first of these that applies.
-    static func status(_ device: Device, now: Date = Date(), zone: TimeZone = .current) -> DeviceStatus {
+    /// What follows «<kind name> · » in the list: the first of these that
+    /// applies. `own`: the device this iPhone is.
+    static func status(_ device: Device, own: Bool = false, now: Date = Date(), zone: TimeZone = .current) -> DeviceStatus {
+        if own { return DeviceStatus(text: tr("это устройство"), tone: .ok) }
         if device.isPhone {
             if let till = device.pausedTill(now) {
                 // A pause «until I resume» goes far ahead.

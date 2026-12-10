@@ -11,7 +11,7 @@ struct Demo {
                         "deviceDoes", "deviceBoard",
                         "connect", "nearby", "confirmBoard", "wifi", "connected", "toyNotice",
                         "deviceParts", "light", "button", "toy", "devicePhone", "devicePaused", "deviceComputer",
-                        "deviceTelegram", "deviceWatch", "deviceUnknown", "settings", "settingsAccount", "settingsWho", "notifyLook", "notifyIntro",
+                        "deviceTelegram", "deviceWatch", "deviceUnknown", "deviceOwn", "settings", "settingsAccount", "settingsWho", "notifyLook", "notifyIntro",
                         "how", "start"]
 
     /// A made-up name: the Russian one in Russian, the English one elsewhere.
@@ -100,6 +100,8 @@ struct Demo {
         func ago(_ seconds: TimeInterval) -> String { iso.string(from: Date().addingTimeInterval(-seconds)) }
         let quiet = QuietHours(from: "23:00", to: "08:00", tz: TimeZone.current.identifier)
         return [
+            Device(id: Demo.ownID, kind: "ios", name: "iPhone 17 Pro", capabilities: ["receive"], last_seen_at: ago(0),
+                   quiet_hours: quiet),
             Device(id: "a1", kind: "android", name: "Pixel 9", capabilities: ["receive"], last_seen_at: ago(60),
                    accept_anyone: true),
             Device(id: "a2", kind: "ios", name: "iPhone", capabilities: ["receive"], last_seen_at: ago(7200),
@@ -114,6 +116,9 @@ struct Demo {
                    accept_anyone: true, blocked: true),
         ]
     }
+
+    /// The device this iPhone is: «это устройство», no removal.
+    static let ownID = "a0"
 
     /// A kind this app doesn't know yet: «Устройство».
     static let unknown = Device(id: "e1", kind: "speaker", name: Demo.said("Колонка на кухне", "Kitchen speaker"),
@@ -180,10 +185,10 @@ struct Demo {
         case "toy":
             model.demoSet(signedIn: true, contacts: people, devices: Demo.allDevices, tab: .toys)
             model.toysPath = ["d5"]
-        case "devicePhone", "devicePaused", "deviceComputer", "deviceTelegram", "deviceWatch", "deviceUnknown":
+        case "devicePhone", "devicePaused", "deviceComputer", "deviceTelegram", "deviceWatch", "deviceUnknown", "deviceOwn":
             model.demoSet(signedIn: true, contacts: people, devices: Demo.allDevices, tab: .toys)
             let ids = ["devicePhone": "a1", "devicePaused": "a2", "deviceComputer": "a3", "deviceTelegram": "a6",
-                       "deviceWatch": "d1", "deviceUnknown": "e1"]
+                       "deviceWatch": "d1", "deviceUnknown": "e1", "deviceOwn": Demo.ownID]
             model.toysPath = [ids[name] ?? "d1"]
         case "device", "deviceWho", "deviceDoes":
             model.demoSet(signedIn: true, contacts: people, devices: Demo.devices, tab: .toys)

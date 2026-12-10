@@ -207,8 +207,20 @@ final class AppModel: ObservableObject {
     private var cacheSave: Task<Void, Never>?
     let push = Push.shared
     private var pushSync: Task<Void, Never>?
-    /// What the server last took for this iPhone's notifications.
+    /// What the server last took for this iPhone's notifications (`PUT /v1/push`).
     private var pushSent: [String: String]?
+    /// What this iPhone's own device last had on the server: its switches
+    /// (kept, so a change made here and not sent yet is told from one made
+    /// in another app), and the push token given to it.
+    private var deviceSent: [String: String]? {
+        get { defaults.dictionary(forKey: "ownDeviceSent") as? [String: String] }
+        set { defaults.set(newValue, forKey: "ownDeviceSent") }
+    }
+    private var deviceTokenSent: String?
+    /// When this run made the device: a list asked for before then can't have it.
+    private var deviceMadeAt = Date.distantPast
+    /// The account has too many devices: the old way until the next launch.
+    private var cannotMakeDevice = false
     // Device values on their way to the server (DeviceModel.swift): what
     // changed and isn't sent yet, the wait before sending, who is sending.
     var pendingValues: [String: PartValues] = [:]
@@ -302,8 +314,9 @@ final class AppModel: ObservableObject {
         if receiveHere { stream.start() }
         Task { await reload() }
         Task { await refreshPush() }
-        // Their values, and whether they are online, change behind the app's back.
-        if devicesLoaded { Task { await loadDevices() } }
+        // Their values, and whether they are online, change behind the app's
+        // back; so may this iPhone's own switches, from another app.
+        if devicesLoaded || ownDeviceID != nil { Task { await loadDevices() } }
     }
 
     func wentToBackground() {
@@ -374,10 +387,11 @@ final class AppModel: ObservableObject {
             } catch let error as AuthError where error.endsSession {
                 justSent = nil
                 signOut()
-            } catch APIError.status(429, _) where id == Self.anyoneID {
-                // Sent from another device this hour, at a time not known
-                // here: wait about an hour from now.
+            } catch APIError.limited(let seconds) where id == Self.anyoneID {
+                // Sent from another device this hour: the server says how
+                // long is left; not said, about an hour from now.
                 justSent = nil
+                if let seconds { anyoneSentAt = Date().addingTimeInterval(-Double(3600 - min(seconds, 3600))) }
                 show(tr("Кому-нибудь на свете уже улетело в этот час."))
             } catch {
                 justSent = nil
@@ -539,31 +553,151 @@ final class AppModel: ObservableObject {
 
     /// Tells the server where and when this iPhone takes notifications, or
     /// that it takes none. After a moment, so a turned wheel sends once.
+    /// Through this iPhone's own device (`ios`) once there is one; the old
+    /// `PUT /v1/push` only while the account can't take another device.
     func syncPush() {
         guard demo == nil, signedIn, let token = push.token else { return }
         pushSync?.cancel()
         pushSync = Task {
             try? await Task.sleep(nanoseconds: 600_000_000)
             guard !Task.isCancelled else { return }
-            let state = pushState(token)
-            guard state != pushSent else { return }
+            if await syncDevice(token) { return }
+            await syncOldPush(token)
+        }
+    }
+
+    // MARK: This iPhone as a device
+
+    /// The device this iPhone is in the account, remembered with the
+    /// account it was made for.
+    var ownDeviceID: String? {
+        guard let own = defaults.dictionary(forKey: "ownDevice") as? [String: String],
+              let uid = demo != nil ? "demo" : auth.session?.uid, own["uid"] == uid else { return nil }
+        return own["id"]
+    }
+
+    func rememberOwnDevice(_ id: String?) {
+        let uid = demo != nil ? "demo" : auth.session?.uid
+        if let id, let uid {
+            defaults.set(["uid": uid, "id": id], forKey: "ownDevice")
+        } else {
+            defaults.removeObject(forKey: "ownDevice")
+        }
+        deviceSent = nil
+        deviceTokenSent = nil
+    }
+
+    /// The four switches the server keeps for this iPhone, as compared.
+    private static func deviceState(receive: Bool, anyone: Bool, quiet: QuietHours?, paused: Date?) -> [String: String] {
+        let pause = paused.map { $0.timeIntervalSinceNow > 365 * 86400 ? "forever" : String(Int($0.timeIntervalSince1970)) } ?? ""
+        return ["receive": receive ? "1" : "0", "anyone": anyone ? "1" : "0", "paused": pause,
+                "quiet": quiet.map { "\($0.from)-\($0.to)-\($0.tz)" } ?? ""]
+    }
+
+    private var localDeviceState: [String: String] {
+        Self.deviceState(receive: receiveHere, anyone: acceptAnyone, quiet: quietHours, paused: isPaused ? pausedUntil : nil)
+    }
+
+    /// Makes the device if there is none, gives it the token, sends the
+    /// switches that changed. False when there is no device to use: the old
+    /// way, now.
+    private func syncDevice(_ token: String, again: Bool = true) async -> Bool {
+        var id = ownDeviceID
+        if id == nil {
+            guard !cannotMakeDevice else { return false }
             do {
-                // A new token (the app reinstalled, a build from the other
-                // environment): the old one goes, or it would get the same hearts.
-                if let old = defaults.string(forKey: "pushToken"), old != token {
-                    try? await api.deletePush(token: old)
-                }
-                defaults.set(token, forKey: "pushToken")
-                if receiveHere {
-                    try await api.putPush(token: token, sandbox: Push.sandbox, anyone: acceptAnyone,
-                                          pausedUntil: isPaused ? pausedUntil : nil, quietHours: quietHours)
-                } else {
-                    try await api.deletePush(token: token)
-                }
-                pushSent = state
+                let device = try await api.makePhone(name: UIDevice.current.name)
+                rememberOwnDevice(device.id)
+                deviceMadeAt = Date()
+                id = device.id
+                if devicesLoaded { replace(device) }
+            } catch let error as AuthError where error.endsSession {
+                signOut()
+                return true
+            } catch let error as APIError where error.status == 409 {
+                // Too many devices: as before, and again at the next launch.
+                cannotMakeDevice = true
+                return false
             } catch {
-                // Tried again when the app next comes to the front.
+                // Tried again at the next sync.
+                return false
             }
+        }
+        guard let id else { return false }
+        do {
+            if deviceTokenSent != token {
+                try await api.putDevicePush(id, token: token, sandbox: Push.sandbox)
+                deviceTokenSent = token
+                defaults.set(token, forKey: "pushToken")
+            }
+            let state = localDeviceState
+            if state != deviceSent {
+                let updated = try await api.updateDevice(id, DeviceChange(
+                    capabilities: receiveHere ? ["receive"] : [], acceptAnyone: acceptAnyone,
+                    quietHours: .some(quietHours), pausedUntil: .some(isPaused ? pausedUntil : nil)))
+                deviceSent = state
+                if devicesLoaded { replace(updated) }
+            }
+        } catch let error as AuthError where error.endsSession {
+            signOut()
+        } catch let error as APIError where error.status == 404 && again {
+            // Removed from another app: made again, with what is set here.
+            rememberOwnDevice(nil)
+            devices.removeAll { $0.id == id }
+            return await syncDevice(token, again: false)
+        } catch APIError.limited(let seconds) {
+            show(APIError.tooMany(seconds), failed: true)
+        } catch {
+            // Tried again when the app next comes to the front.
+        }
+        return true
+    }
+
+    /// The server is right about this iPhone's switches: another app may
+    /// have changed them. Not while a change made here is on its way.
+    func mirrorOwnDevice() {
+        guard let id = ownDeviceID, devicesLoaded, demo == nil else { return }
+        guard let own = devices.first(where: { $0.id == id }) else {
+            // Taken off the list in another app: it comes back.
+            guard Date().timeIntervalSince(deviceMadeAt) > 30 else { return }
+            rememberOwnDevice(nil)
+            syncPush()
+            return
+        }
+        // None yet: the device was just made, and its first PATCH (all four,
+        // «от кого угодно» too: a new device lists it off) hasn't landed.
+        guard let sent = deviceSent, sent == localDeviceState else { return }
+        var paused = own.pausedTill()
+        if let till = paused, till.timeIntervalSinceNow > 365 * 86400 { paused = .distantFuture }
+        let anyone = own.accept_anyone ?? false
+        // Set first: the switches below then see nothing to send.
+        deviceSent = Self.deviceState(receive: own.receives, anyone: anyone, quiet: own.quiet_hours, paused: paused)
+        if receiveHere != own.receives { receiveHere = own.receives }
+        if acceptAnyone != anyone { acceptAnyone = anyone }
+        if quietHours != own.quiet_hours { quietHours = own.quiet_hours }
+        if (isPaused ? pausedUntil : nil) != paused { pausedUntil = paused }
+    }
+
+    /// The old way: `PUT /v1/push` with the switches, `DELETE` when off.
+    private func syncOldPush(_ token: String) async {
+        let state = pushState(token)
+        guard state != pushSent else { return }
+        do {
+            // A new token (the app reinstalled, a build from the other
+            // environment): the old one goes, or it would get the same hearts.
+            if let old = defaults.string(forKey: "pushToken"), old != token {
+                try? await api.deletePush(token: old)
+            }
+            defaults.set(token, forKey: "pushToken")
+            if receiveHere {
+                try await api.putPush(token: token, sandbox: Push.sandbox, anyone: acceptAnyone,
+                                      pausedUntil: isPaused ? pausedUntil : nil, quietHours: quietHours)
+            } else {
+                try await api.deletePush(token: token)
+            }
+            pushSent = state
+        } catch {
+            // Tried again when the app next comes to the front.
         }
     }
 
@@ -759,6 +893,7 @@ final class AppModel: ObservableObject {
             devicesLoaded = true
             keepForNextStart()
             devicesProblem = nil
+            mirrorOwnDevice()
         } catch let error as AuthError where error.endsSession {
             signOut()
         } catch {
@@ -807,6 +942,8 @@ final class AppModel: ObservableObject {
             if let j = devices.firstIndex(where: { $0.id == id }) {
                 devices[j] = updated
             }
+            // This iPhone's own card: its switches here follow.
+            if id == ownDeviceID { mirrorOwnDevice() }
             return true
         } catch let error as AuthError where error.endsSession {
             signOut()
@@ -814,7 +951,7 @@ final class AppModel: ObservableObject {
             if let j = devices.firstIndex(where: { $0.id == id }) {
                 devices[j] = before
             }
-            show(tr("Не получилось сохранить"), failed: true)
+            show((error as? APIError)?.status == 429 ? error.localizedDescription : tr("Не получилось сохранить"), failed: true)
         }
         return false
     }
@@ -996,9 +1133,14 @@ final class AppModel: ObservableObject {
     /// «Выйти»: this iPhone stops taking the account's notifications first,
     /// while it still can say so.
     func signOutHere() async {
-        if demo == nil, let token = push.token {
+        if demo == nil {
             pushSync?.cancel()
-            try? await api.deletePush(token: token)
+            if let id = ownDeviceID {
+                // This iPhone leaves the account's devices, and its address with it.
+                try? await api.deleteDevice(id)
+            } else if let token = push.token {
+                try? await api.deletePush(token: token)
+            }
         }
         signOut()
     }
@@ -1010,6 +1152,8 @@ final class AppModel: ObservableObject {
         stream.stop()
         pushSync?.cancel()
         pushSent = nil
+        if demo == nil { rememberOwnDevice(nil) }
+        cannotMakeDevice = false
         cacheSave?.cancel()
         // A demo's «Выйти» only shows the sign-in screen: the phone's real
         // session, cache and notifications stay as they are.
@@ -1146,6 +1290,7 @@ final class AppModel: ObservableObject {
         inviteURL = signedIn ? "https://lovearound.me/i/GSSV7-A33HN" : nil
         self.contacts = contacts
         loaded = signedIn
+        rememberOwnDevice(devices.contains { $0.id == Demo.ownID } ? Demo.ownID : nil)
         self.devices = devices
         devicesLoaded = signedIn
         toys.demoNear(devices.filter(\.throughPhone).map(\.id))
