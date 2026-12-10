@@ -5,6 +5,8 @@ import UIKit
 /// DeviceParts.swift), who can reach it, what it does, its name; its link;
 /// «Проверить»; a board's new token; disconnecting. Each row opens a page of
 /// its own. A device that said nothing about itself keeps the plain card.
+/// A phone, a computer or Telegram has only whether hearts come, who can
+/// reach it and the name (DeviceKinds.swift).
 struct DeviceCard: View {
     @EnvironmentObject var model: AppModel
     let id: String
@@ -50,86 +52,17 @@ struct DeviceCard: View {
     }
 
     private func card(_ device: Device) -> some View {
-        List {
+        let sections = Kinds.sections(device)
+        return List {
             Section {
                 header(device)
             }
             .listRowBackground(Color.clear)
-            if let about = device.about, !about.shownParts.isEmpty {
-                Section(tr("Как встречает сердечко")) {
-                    ForEach(about.shownParts) { part in
-                        NavigationLink(value: Self.part(id, part.id)) {
-                            row(part.known?.symbol ?? "gearshape", tint: part.known?.tint ?? Theme.muted, title: about.title(part),
-                                sub: Catalog.summary(part, device, contacts: model.contacts))
-                        }
-                        .accessibilityIdentifier("part-" + part.id)
-                    }
-                }
-                .listRowBackground(Theme.field)
+            if device.isApp {
+                appSections(device)
+            } else {
+                thingSections(device, sections)
             }
-            Section {
-                if device.throughPhone {
-                    // The phone routes for a toy: nothing to set here.
-                    row("heart.fill", tint: Theme.link, title: tr("Кто может достучаться"), sub: tr("как у этого iPhone"))
-                        .accessibilityIdentifier("deviceWhoPhone")
-                } else {
-                    NavigationLink(value: Self.who(id)) {
-                        row("heart.fill", tint: Theme.link, title: tr("Кто может достучаться"), sub: Self.reachLine(device))
-                    }
-                    .accessibilityIdentifier("deviceWho")
-                }
-                if device.about != nil, device.may("send") {
-                    NavigationLink(value: Self.book(id)) {
-                        row("person.2.fill", tint: Theme.indigo, title: tr("Кто в списке"), sub: DeviceBookView.line(device))
-                    }
-                    .accessibilityIdentifier("deviceBook")
-                }
-                NavigationLink(value: Self.does(id)) {
-                    row("arrow.left.arrow.right", tint: Theme.ok, title: tr("Что делает"), sub: Self.doesLine(device))
-                }
-                .accessibilityIdentifier("deviceDoes")
-                NavigationLink(value: Self.name(id)) {
-                    row("pencil", tint: Theme.muted, title: tr("Название"), sub: device.name)
-                }
-                .accessibilityIdentifier("deviceName")
-            } header: {
-                if device.about != nil { Text(tr("Кто и когда")) }
-            } footer: {
-                if device.throughPhone {
-                    Text(tr("Игрушка получает то же, что уведомления этого телефона: тихие часы и «кому-нибудь на свете» меняются в настройках приложения."))
-                } else if device.about == nil {
-                    Text(tr("Устройство не рассказало, что в нём можно настроить"))
-                        .accessibilityIdentifier("noAbout")
-                }
-            }
-            .listRowBackground(Theme.field)
-            if device.bluetoothSetup {
-                linkSection(device)
-            }
-            if !device.paired {
-                tokenSection
-            }
-            if device.about != nil {
-                Section {
-                    Button {
-                        Task { await model.preview(device) }
-                    } label: {
-                        Label(tr("Проверить"), systemImage: "heart.fill")
-                            .font(.app(17, weight: .semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .accessibilityIdentifier("devicePreview")
-                }
-                .listRowBackground(Theme.heartSoft)
-            }
-            Section {
-                Button(tr("Отключить"), role: .destructive) { removing = true }
-                    .accessibilityIdentifier("removeDevice")
-            } footer: {
-                Text(device.bluetoothSetup ? tr("Вернуть его можно через «Подключить устройство» → «Рядом, по Bluetooth».")
-                     : device.paired ? tr("Вернуть его можно по коду с экрана устройства.") : "")
-            }
-            .listRowBackground(Theme.field)
         }
         .scrollContentBackground(.hidden)
         .alert(tr("Выпустить новый токен?"), isPresented: $confirmingToken) {
@@ -138,13 +71,13 @@ struct DeviceCard: View {
         } message: {
             Text(tr("Старый перестанет работать сразу, и «{name}» отключится, пока ты не вставишь новый в прошивку.", ["name": device.name]))
         }
-        .alert(tr("Отключить {name}?", ["name": device.name]), isPresented: $removing) {
-            Button(tr("Отключить"), role: .destructive) {
+        .alert(RemovalWords(device).title, isPresented: $removing) {
+            Button(RemovalWords(device).button, role: .destructive) {
                 Task { await model.removeDevice(device) }
             }
             Button(tr("Отмена"), role: .cancel) {}
         } message: {
-            Text(tr("Оно перестанет получать и отправлять сердечки. Подключить снова можно в любой момент."))
+            Text(RemovalWords(device).message)
         }
         .sheet(isPresented: Binding(get: { token != nil }, set: { if !$0 { token = nil } })) {
             NavigationStack {
@@ -152,6 +85,129 @@ struct DeviceCard: View {
             }
             .interactiveDismissDisabled()
         }
+    }
+
+    /// A phone, a computer, Telegram: they sign in as the person.
+    @ViewBuilder
+    private func appSections(_ device: Device) -> some View {
+        Section {
+            Toggle(isOn: Binding(get: { device.receives }, set: { on in
+                Task { await model.changeDevice(id, DeviceChange(capabilities: on ? ["receive"] : [])) }
+            })) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(tr("Получать сердечки"))
+                        .font(.app(16))
+                        .foregroundStyle(Theme.ink)
+                    Text(device.isTelegram ? tr("Сообщением от бота")
+                         : device.isComputer ? tr("По краям экрана этого компьютера")
+                         : tr("Уведомлением на этот телефон"))
+                        .font(.app(13))
+                        .foregroundStyle(Theme.muted)
+                }
+            }
+            .tint(Theme.link)
+            .accessibilityIdentifier("deviceReceive")
+            NavigationLink(value: Self.who(id)) {
+                row("heart.fill", tint: Theme.link, title: tr("Кто может достучаться"), sub: Self.reachLine(device))
+            }
+            .accessibilityIdentifier("deviceWho")
+            NavigationLink(value: Self.name(id)) {
+                row("pencil", tint: Theme.muted, title: tr("Название"), sub: device.name)
+            }
+            .accessibilityIdentifier("deviceName")
+        } header: {
+            Text(tr("Кто и когда"))
+        } footer: {
+            Text(device.isTelegram ? tr("В боте видна вся книга. Telegram у аккаунта один.")
+                 : device.isComputer ? tr("Это общее с другими твоими приложениями: поменяешь здесь — поменяется и на телефоне. Звук, число сердечек, спокойный режим и язык — только на этом компьютере.")
+                 : tr("На телефоне видна вся книга. Звук и вибрация — в настройках самого телефона."))
+        }
+        .listRowBackground(Theme.field)
+        removeSection(device)
+    }
+
+    private func removeSection(_ device: Device) -> some View {
+        let words = RemovalWords(device)
+        return Section {
+            Button(words.button, role: .destructive) { removing = true }
+                .accessibilityIdentifier("removeDevice")
+        } footer: {
+            Text(words.footer)
+        }
+        .listRowBackground(Theme.field)
+    }
+
+    /// A watch, a lamp, a toy, a board: everything they had before the apps came.
+    @ViewBuilder
+    private func thingSections(_ device: Device, _ sections: [CardSection]) -> some View {
+        if let about = device.about, !about.shownParts.isEmpty {
+            Section(tr("Как встречает сердечко")) {
+                ForEach(about.shownParts) { part in
+                    NavigationLink(value: Self.part(id, part.id)) {
+                        row(part.known?.symbol ?? "gearshape", tint: part.known?.tint ?? Theme.muted, title: about.title(part),
+                            sub: Catalog.summary(part, device, contacts: model.contacts))
+                    }
+                    .accessibilityIdentifier("part-" + part.id)
+                }
+            }
+            .listRowBackground(Theme.field)
+        }
+        Section {
+            if device.throughPhone {
+                // The phone routes for a toy: nothing to set here.
+                row("heart.fill", tint: Theme.link, title: tr("Кто может достучаться"), sub: tr("как у этого iPhone"))
+                    .accessibilityIdentifier("deviceWhoPhone")
+            } else {
+                NavigationLink(value: Self.who(id)) {
+                    row("heart.fill", tint: Theme.link, title: tr("Кто может достучаться"), sub: Self.reachLine(device))
+                }
+                .accessibilityIdentifier("deviceWho")
+            }
+            if sections.contains(.book) {
+                NavigationLink(value: Self.book(id)) {
+                    row("person.2.fill", tint: Theme.indigo, title: tr("Кто в списке"), sub: DeviceBookView.line(device))
+                }
+                .accessibilityIdentifier("deviceBook")
+            }
+            NavigationLink(value: Self.does(id)) {
+                row("arrow.left.arrow.right", tint: Theme.ok, title: tr("Что делает"), sub: Self.doesLine(device))
+            }
+            .accessibilityIdentifier("deviceDoes")
+            NavigationLink(value: Self.name(id)) {
+                row("pencil", tint: Theme.muted, title: tr("Название"), sub: device.name)
+            }
+            .accessibilityIdentifier("deviceName")
+        } header: {
+            if device.about != nil { Text(tr("Кто и когда")) }
+        } footer: {
+            if device.throughPhone {
+                Text(tr("Игрушка получает то же, что уведомления этого телефона: тихие часы и «кому-нибудь на свете» меняются в настройках приложения."))
+            } else if device.about == nil, !device.isWatch {
+                Text(tr("Устройство не рассказало, что в нём можно настроить"))
+                    .accessibilityIdentifier("noAbout")
+            }
+        }
+        .listRowBackground(Theme.field)
+        if device.bluetoothSetup {
+            linkSection(device)
+        }
+        if sections.contains(.token) {
+            tokenSection
+        }
+        if device.about != nil {
+            Section {
+                Button {
+                    Task { await model.preview(device) }
+                } label: {
+                    Label(tr("Проверить"), systemImage: "heart.fill")
+                        .font(.app(17, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .accessibilityIdentifier("devicePreview")
+            }
+            .listRowBackground(Theme.heartSoft)
+        }
+        removeSection(device)
     }
 
     /// «Связь»: a board's Wi-Fi and setting it up again; a toy's phone.
@@ -208,6 +264,28 @@ struct DeviceCard: View {
             status(device)
                 .font(.app(14))
                 .multilineTextAlignment(.center)
+            if device.isPhone, let till = device.pausedTill() {
+                Text(till.timeIntervalSinceNow > 365 * 86400 ? tr("Пауза")
+                     : tr("На паузе до {time} · снять можно на нём", ["time": Kinds.time(till)]))
+                    .font(.app(14))
+                    .foregroundStyle(Theme.heart)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Theme.heartSoft, in: Capsule())
+                    .padding(.top, 2)
+                    .accessibilityIdentifier("devicePaused")
+            }
+            if device.isTelegram, device.blocked == true {
+                Text(tr("Бот заблокирован, поэтому сердечки не приходят. Разблокируй его в Telegram и включи «Получать сердечки»."))
+                    .font(.app(14))
+                    .foregroundStyle(Theme.danger)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(Theme.dangerSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.top, 6)
+                    .accessibilityIdentifier("deviceBlocked")
+            }
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
@@ -217,8 +295,20 @@ struct DeviceCard: View {
     /// «● В сети · heart-ring 2.1.0 · по Wi-Fi · 80%» for a device that says
     /// what it is; the kind and when it was last seen for the others.
     private func status(_ device: Device) -> Text {
+        let kind = Kinds.info(device.kind).name
+        if device.isTelegram { return Text(tr("Чат с ботом Love Around")).foregroundColor(Theme.muted) }
+        if device.isPhone {
+            let opened = Kinds.date(device.last_seen_at).map { " · " + tr("приложение открывали {ago}", ["ago": Kinds.ago($0)]) } ?? ""
+            return Text(kind + opened).foregroundColor(Theme.muted)
+        }
+        if device.isComputer {
+            return Text(kind + " · ").foregroundColor(Theme.muted) + DeviceRow.text(Kinds.status(device))
+        }
+        if device.isWatch {
+            return Text(kind + " · " + tr("сердечки приходят уведомлением")).foregroundColor(Theme.muted)
+        }
         guard device.about != nil || device.bluetoothSetup else {
-            return Text(Self.kindName(device.kind) + DeviceRow.seen(device)).foregroundColor(Theme.muted)
+            return Text(kind + DeviceRow.seen(device)).foregroundColor(Theme.muted)
         }
         var rest: [String] = []
         let lead: Text
@@ -267,12 +357,7 @@ struct DeviceCard: View {
     }
 
     static func kindName(_ kind: String?) -> String {
-        switch kind {
-        case "watch": return tr("Часы")
-        case "lamp": return tr("Лампа")
-        case "custom": return tr("Своя плата")
-        default: return tr("Устройство")
-        }
+        Kinds.info(kind).name
     }
 
     /// «Книга и кто-нибудь на свете · тихо 23:00–08:00».

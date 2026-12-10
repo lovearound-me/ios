@@ -10,7 +10,8 @@ struct Demo {
                         "book", "contact", "add", "choose", "toys", "board", "pair", "device", "deviceWho",
                         "deviceDoes", "deviceBoard",
                         "connect", "nearby", "confirmBoard", "wifi", "connected", "toyNotice",
-                        "deviceParts", "light", "button", "toy", "settings", "settingsAccount", "settingsWho", "notifyLook", "notifyIntro",
+                        "deviceParts", "light", "button", "toy", "devicePhone", "devicePaused", "deviceComputer",
+                        "deviceTelegram", "deviceWatch", "deviceUnknown", "settings", "settingsAccount", "settingsWho", "notifyLook", "notifyIntro",
                         "how", "start"]
 
     /// A made-up name: the Russian one in Russian, the English one elsewhere.
@@ -53,7 +54,7 @@ struct Demo {
     ]
 
     static let devices: [Device] = [
-        Device(id: "d1", kind: "watch", name: "Apple Watch", capabilities: ["receive", "send"],
+        Device(id: "d1", kind: "watchos", name: "Apple Watch", capabilities: ["receive", "send"],
                last_seen_at: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-300)),
                requested_capabilities: ["receive", "send"]),
         Device(id: "d2", kind: "lamp", name: Demo.said("Котик на полке", "Kitty on the shelf"), capabilities: ["receive"],
@@ -92,8 +93,34 @@ struct Demo {
                       applied: "demo0", battery: 64)
     }
 
+    /// What signs in as the person: phones, computers, Telegram (each
+    /// kind's card).
+    static var apps: [Device] {
+        let iso = ISO8601DateFormatter()
+        func ago(_ seconds: TimeInterval) -> String { iso.string(from: Date().addingTimeInterval(-seconds)) }
+        let quiet = QuietHours(from: "23:00", to: "08:00", tz: TimeZone.current.identifier)
+        return [
+            Device(id: "a1", kind: "android", name: "Pixel 9", capabilities: ["receive"], last_seen_at: ago(60),
+                   accept_anyone: true),
+            Device(id: "a2", kind: "ios", name: "iPhone", capabilities: ["receive"], last_seen_at: ago(7200),
+                   accept_anyone: true, quiet_hours: quiet,
+                   paused_until: iso.string(from: Date().addingTimeInterval(4 * 3600))),
+            Device(id: "a3", kind: "macos", name: "MacBook", capabilities: ["receive"], last_seen_at: ago(30),
+                   accept_anyone: true, online: true),
+            Device(id: "a4", kind: "windows", name: Demo.said("Рабочий ноутбук", "Work laptop"), capabilities: ["receive"],
+                   last_seen_at: ago(86400), online: false),
+            Device(id: "a5", kind: "linux", name: "ThinkPad", capabilities: [], last_seen_at: nil),
+            Device(id: "a6", kind: "telegram", name: "Telegram", capabilities: ["receive"], last_seen_at: nil,
+                   accept_anyone: true, blocked: true),
+        ]
+    }
+
+    /// A kind this app doesn't know yet: «Устройство».
+    static let unknown = Device(id: "e1", kind: "speaker", name: Demo.said("Колонка на кухне", "Kitchen speaker"),
+                                capabilities: ["receive"], last_seen_at: nil, requested_capabilities: ["receive"])
+
     /// The made-up devices with the two that say what they are made of.
-    static var allDevices: [Device] { devices + [ring(), band()] }
+    static var allDevices: [Device] { apps + devices + [ring(), band(), unknown] }
 
     @MainActor
     func apply(to model: AppModel) {
@@ -153,6 +180,11 @@ struct Demo {
         case "toy":
             model.demoSet(signedIn: true, contacts: people, devices: Demo.allDevices, tab: .toys)
             model.toysPath = ["d5"]
+        case "devicePhone", "devicePaused", "deviceComputer", "deviceTelegram", "deviceWatch", "deviceUnknown":
+            model.demoSet(signedIn: true, contacts: people, devices: Demo.allDevices, tab: .toys)
+            let ids = ["devicePhone": "a1", "devicePaused": "a2", "deviceComputer": "a3", "deviceTelegram": "a6",
+                       "deviceWatch": "d1", "deviceUnknown": "e1"]
+            model.toysPath = [ids[name] ?? "d1"]
         case "device", "deviceWho", "deviceDoes":
             model.demoSet(signedIn: true, contacts: people, devices: Demo.devices, tab: .toys)
             model.toysPath = ["d2"] + (name == "deviceWho" ? [DeviceCard.who("d2")] : name == "deviceDoes" ? [DeviceCard.does("d2")] : [])

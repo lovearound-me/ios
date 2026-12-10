@@ -1,7 +1,7 @@
 import Foundation
 
-/// One of the person's own devices: a watch, a lamp, a board, each with its
-/// own token.
+/// One of the person's own devices: a phone, a computer, Telegram, a watch,
+/// a lamp, a board (DeviceKinds.swift).
 struct Device: Codable, Identifiable, Equatable {
     let id: String
     var kind: String?
@@ -28,6 +28,10 @@ struct Device: Codable, Identifiable, Equatable {
     var values: PartValues? = nil
     var applied: String? = nil
     var battery: Int? = nil
+    /// A phone's pause, while set: shown, changed only on that phone.
+    var paused_until: String? = nil
+    /// Telegram: the person blocked the bot, so nothing reaches the chat.
+    var blocked: Bool? = nil
 
     var receives: Bool { capabilities.contains("receive") }
     var sends: Bool { capabilities.contains("send") }

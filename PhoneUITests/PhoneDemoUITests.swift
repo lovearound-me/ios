@@ -543,6 +543,70 @@ final class PhoneDemoUITests: XCTestCase {
         XCTAssertTrue(step.waitForNonExistence(timeout: 5))
     }
 
+    /// «Устройства» in two groups: the apps first, with their own status.
+    func testDeviceListHasTwoGroups() {
+        let app = XCUIApplication.russian(demo: "toys")
+        app.openTab("Устройства")
+        let mac = app.element("device-a3")
+        XCTAssertTrue(mac.waitForExistence(timeout: 5))
+        XCTAssertTrue(mac.label.contains("Mac · ● в сети"), mac.label)
+        XCTAssertTrue(app.element("device-a2").label.contains("на паузе до"), app.element("device-a2").label)
+        XCTAssertTrue(app.element("device-a6").label.contains("Не принимает: бот заблокирован"))
+        XCTAssertTrue(app.staticTexts["Приложения"].exists)
+        XCTAssertTrue(app.staticTexts["Входят под твоим аккаунтом, токена у них нет."].exists)
+    }
+
+    /// A phone's card: its pause is said, not changed; hearts, who, the
+    /// name; it is taken off the list, not disconnected.
+    func testPhoneCardShowsThePause() {
+        let app = XCUIApplication.russian(demo: "devicePaused")
+        let header = app.element("deviceHeader")
+        XCTAssertTrue(header.waitForExistence(timeout: 10))
+        XCTAssertTrue(header.label.contains("снять можно на нём"), header.label)
+        XCTAssertTrue(app.switches["deviceReceive"].exists)
+        XCTAssertTrue(app.element("deviceWho").exists)
+        XCTAssertFalse(app.element("deviceDoes").exists)
+        XCTAssertFalse(app.element("newToken").exists)
+        let remove = app.element("removeDevice")
+        XCTAssertEqual(remove.label, "Убрать из списка")
+        remove.tap()
+        XCTAssertTrue(app.alerts["Убрать «iPhone» из списка?"].waitForExistence(timeout: 5))
+    }
+
+    /// A computer stops getting hearts with one switch.
+    func testComputerReceiveOff() {
+        let app = XCUIApplication.russian(demo: "deviceComputer")
+        let receive = app.switches["deviceReceive"]
+        XCTAssertTrue(receive.waitForExistence(timeout: 10))
+        XCTAssertEqual(receive.value as? String, "1")
+        let knob = receive.switches.firstMatch
+        (knob.exists ? knob : receive).tap()
+        XCTAssertEqual(receive.value as? String, "0")
+        XCTAssertTrue(app.element("deviceHeader").label.contains("в сети"))
+    }
+
+    /// Telegram with the bot blocked says so, and is unlinked.
+    func testTelegramBlockedAndUnlink() {
+        let app = XCUIApplication.russian(demo: "deviceTelegram")
+        let header = app.element("deviceHeader")
+        XCTAssertTrue(header.waitForExistence(timeout: 10))
+        XCTAssertTrue(header.label.contains("Бот заблокирован"), header.label)
+        app.element("removeDevice").tap()
+        XCTAssertTrue(app.alerts["Отвязать Telegram?"].waitForExistence(timeout: 5))
+    }
+
+    /// A watch: never «в сети», its book, no token.
+    func testWatchCard() {
+        let app = XCUIApplication.russian(demo: "deviceWatch")
+        let header = app.element("deviceHeader")
+        XCTAssertTrue(header.waitForExistence(timeout: 10))
+        XCTAssertTrue(header.label.contains("сердечки приходят уведомлением"), header.label)
+        XCTAssertTrue(app.element("deviceBook").exists)
+        XCTAssertTrue(app.element("deviceDoes").exists)
+        XCTAssertFalse(app.element("newToken").exists)
+        XCTAssertTrue(app.staticTexts["Вернуть их можно по коду с экрана часов."].exists)
+    }
+
     /// Nothing promises what isn't there yet, and the pages about privacy
     /// and help are a tap away.
     func testNoComingSoonAndPagesAreLinked() {
@@ -608,9 +672,13 @@ extension XCUIApplication {
         return all.firstMatch
     }
 
-    /// «Устройства» → «Подключить устройство»: the three ways in.
+    /// «Устройства» → «Подключить устройство»: the three ways in, under
+    /// the list of devices.
     func openConnect() {
         let connect = element("connectDevice")
+        for _ in 0..<6 where !(connect.exists && connect.isHittable) {
+            swipeUp()
+        }
         XCTAssertTrue(connect.waitForExistence(timeout: 5))
         connect.tap()
     }

@@ -11,33 +11,46 @@ struct ToysView: View {
         NavigationStack(path: $model.toysPath) {
             List {
                 Section {
-                    Text(tr("Лампа или своя плата, которая светится, когда о тебе думают, или отправляет сердечко по кнопке."))
+                    Text(tr("Всё, куда приходят твои сердечки: приложения, часы, лампы и Telegram."))
                         .font(.app(15))
                         .foregroundStyle(Theme.muted)
                         // The list's own insets: on iOS 26 a row narrower than
                         // them gets its first letter cut at the left edge.
                         .listRowBackground(Color.clear)
                 }
-                Section(tr("Устройства")) {
-                    if let problem = model.devicesProblem {
-                        Text(problem).foregroundStyle(Theme.danger)
-                    } else if !model.devicesLoaded {
-                        ProgressView()
-                    } else if model.devices.isEmpty {
+                if let problem = model.devicesProblem {
+                    Section { Text(problem).foregroundStyle(Theme.danger) }
+                        .listRowBackground(Theme.field)
+                } else if !model.devicesLoaded {
+                    Section { ProgressView() }
+                        .listRowBackground(Theme.field)
+                } else if model.devices.isEmpty {
+                    Section(tr("Устройства")) {
                         Text(tr("Пока ни одного."))
                             .foregroundStyle(Theme.muted)
                     }
-                    ForEach(model.devices) { device in
-                        NavigationLink(value: device.id) {
-                            DeviceRow(device: device)
+                    .listRowBackground(Theme.field)
+                }
+                ForEach(Kinds.groups(model.devices), id: \.0) { group, devices in
+                    Section {
+                        ForEach(devices) { device in
+                            NavigationLink(value: device.id) {
+                                DeviceRow(device: device)
+                            }
+                            .accessibilityIdentifier("device-" + device.id)
+                            .swipeActions {
+                                Button(RemovalWords(device).button, role: .destructive) { removing = device }
+                            }
                         }
-                        .accessibilityIdentifier("device-" + device.id)
-                        .swipeActions {
-                            Button(tr("Отключить"), role: .destructive) { removing = device }
+                    } header: {
+                        Text(group == .apps ? tr("Приложения") : tr("Часы, лампы, платы"))
+                    } footer: {
+                        if group == .apps {
+                            Text(tr("Входят под твоим аккаунтом, токена у них нет."))
                         }
                     }
+                    .listRowBackground(Theme.field)
                 }
-                .listRowBackground(Theme.field)
                 Section {
                     Button { model.connecting = AppModel.Connecting() } label: {
                         Label(tr("Подключить устройство"), systemImage: "plus.circle.fill")
@@ -73,9 +86,9 @@ struct ToysView: View {
                      ? tr("Игрушка всё забыла. Осталось убрать её в Настройках iPhone → Bluetooth («Забыть это устройство»): сами мы этого сделать не можем.")
                      : tr("Игрушки не было рядом, и она ещё помнит этот телефон. Сбрось её (как — в её инструкции) и убери в Настройках iPhone → Bluetooth («Забыть это устройство»)."))
             }
-            .alert(tr("Отключить {name}?", ["name": removing?.name ?? ""]),
+            .alert(removing.map { RemovalWords($0).title } ?? "",
                    isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-                Button(tr("Отключить"), role: .destructive) {
+                Button(removing.map { RemovalWords($0).button } ?? "", role: .destructive) {
                     if let device = removing {
                         Task { await model.removeDevice(device) }
                     }
@@ -83,7 +96,7 @@ struct ToysView: View {
                 }
                 Button(tr("Отмена"), role: .cancel) { removing = nil }
             } message: {
-                Text(tr("Оно перестанет получать и отправлять сердечки. Подключить снова можно в любой момент."))
+                Text(removing.map { RemovalWords($0).message } ?? "")
             }
         }
     }
@@ -107,6 +120,7 @@ extension ToysView {
     }
 }
 
+/// A row of «Устройства»: the icon, the name, «<kind name> · <status>».
 struct DeviceRow: View {
     let device: Device
 
@@ -121,42 +135,66 @@ struct DeviceRow: View {
                 Text(device.name)
                     .font(.app(17))
                     .foregroundStyle(Theme.ink)
-                Text(detail)
+                (Text(Kinds.info(device.kind).name + " · ").foregroundColor(Theme.muted) + DeviceRow.text(Kinds.status(device)))
                     .font(.app(13))
-                    .foregroundStyle(Theme.muted)
             }
         }
         .accessibilityElement(children: .combine)
     }
 
     static func symbol(_ kind: String?) -> String {
-        switch kind {
-        case "watch": return "applewatch"
-        case "lamp": return "lamp.table"
-        case "custom": return "cpu"
-        default: return "lightbulb"
-        }
+        Kinds.info(kind).symbol
     }
 
-    private var detail: String {
-        if device.throughPhone { return DeviceCard.doesLine(device) + " · " + tr("через телефон") }
-        if device.online == true { return DeviceCard.doesLine(device) + " · " + tr("в сети") }
-        return DeviceCard.doesLine(device) + Self.seen(device)
+    static func text(_ status: DeviceStatus) -> Text {
+        switch status.tone {
+        case .plain: return Text(status.text).foregroundColor(Theme.muted)
+        case .ok: return Text(status.text).foregroundColor(Theme.ok)
+        case .danger: return Text(status.text).foregroundColor(Theme.danger)
+        }
     }
 
     /// « · был онлайн 5 минут назад», or that it never connected.
     static func seen(_ device: Device) -> String {
-        guard let seen = device.last_seen_at.flatMap(parse) else {
+        guard let seen = Kinds.date(device.last_seen_at) else {
             return tr(" · ещё не подключался")
         }
         let ago = RelativeDateTimeFormatter().localizedString(for: seen, relativeTo: Date())
         return tr(" · был онлайн {ago}", ["ago": ago])
     }
+}
 
-    private static func parse(_ text: String) -> Date? {
-        let full = ISO8601DateFormatter()
-        full.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return full.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+/// How taking a device off is said: a phone or a computer comes back by
+/// itself, Telegram is unlinked, the rest are disconnected.
+struct RemovalWords {
+    let title: String
+    let message: String
+    let button: String
+    /// Under the card's button.
+    let footer: String
+
+    init(_ device: Device) {
+        switch Kinds.removal(device) {
+        case .hide:
+            title = tr("Убрать «{name}» из списка?", ["name": device.name])
+            message = device.isComputer
+                ? tr("Пока на нём открыто приложение, он вернётся. Чтобы сердечки сюда не приходили, выключи «Получать сердечки».")
+                : tr("Он вернётся, когда на нём снова откроют приложение. Чтобы сердечки туда не приходили, выключи «Получать сердечки».")
+            button = tr("Убрать из списка")
+            footer = message
+        case .unlink:
+            title = tr("Отвязать Telegram?")
+            message = tr("Бот забудет этот чат. Привязать снова можно в самом боте.")
+            button = tr("Отвязать Telegram")
+            footer = message
+        case .disconnect:
+            title = tr("Отключить {name}?", ["name": device.name])
+            message = tr("Оно перестанет получать и отправлять сердечки. Подключить снова можно в любой момент.")
+            button = tr("Отключить")
+            footer = device.isWatch ? tr("Вернуть их можно по коду с экрана часов.")
+                : device.bluetoothSetup ? tr("Вернуть его можно через «Подключить устройство» → «Рядом, по Bluetooth».")
+                : device.paired ? tr("Вернуть его можно по коду с экрана устройства.") : ""
+        }
     }
 }
 
