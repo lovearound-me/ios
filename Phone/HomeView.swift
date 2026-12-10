@@ -72,11 +72,30 @@ struct HomeView: View {
         } else if model.isPaused {
             Banner(text: tr("{pause}. Сигналы не придут.", ["pause": model.pauseText]),
                    action: tr("Снять паузу"), symbol: "moon.fill") { model.resume() }
+        } else if model.isQuiet, let quiet = model.quietHours {
+            Banner(text: tr("Тихие часы до {time}: сердечки сейчас не придут.", ["time": quiet.to]),
+                   action: nil, symbol: "moon.fill") {}
         }
         if model.notificationsOff {
             Banner(text: tr("Уведомления выключены: сердечки видно, только когда приложение открыто."),
                    action: tr("Включить"), symbol: "bell.slash") { Task { await model.turnOnNotifications() } }
                 .accessibilityIdentifier("notificationsOff")
+        }
+        let toys = model.devices.filter { $0.throughPhone && $0.receives }
+        if model.receiveHere, !toys.isEmpty {
+            BluetoothBanner(toys: model.toys, names: toys.map(\.name), demoOff: model.demoBluetoothOff)
+        }
+        let lost = Hints.lost(model.devices)
+        if lost.count == 1, let seen = Kinds.date(lost[0].last_seen_at) {
+            Banner(text: tr("Нет связи с «{name}»: последний раз {ago}.", ["name": lost[0].name, "ago": Kinds.ago(seen)]),
+                   action: tr("Открыть"), symbol: "wifi.slash") { model.openDevice(lost[0].id) }
+        } else if lost.count > 1 {
+            Banner(text: tr("Нет связи с устройствами: {names}.", ["names": lost.map(\.name).joined(separator: ", ")]),
+                   action: tr("Открыть"), symbol: "wifi.slash") { model.tab = .toys }
+        }
+        if let telegram = Hints.blockedTelegram(model.devices) {
+            Banner(text: tr("Telegram не получает сердечки: бот заблокирован."),
+                   action: tr("Открыть"), symbol: "heart.slash") { model.openDevice(telegram.id) }
         }
         if model.offline {
             Banner(text: tr("Нет связи с сервером, сигналы сейчас не приходят. Переподключаемся…"),
@@ -363,6 +382,23 @@ struct EmptyBook: View {
         }
         .padding(18)
         .background(Theme.field, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+/// Bluetooth off while toys get their hearts through this iPhone. It watches
+/// the radio itself: the model doesn't pass the toys' changes on. iOS has no
+/// way to open Bluetooth's settings from here, so no button.
+private struct BluetoothBanner: View {
+    @ObservedObject var toys: ToyCenter
+    let names: [String]
+    let demoOff: Bool
+
+    var body: some View {
+        if demoOff || toys.radio == .off {
+            Banner(text: names.count == 1 ? tr("Bluetooth выключен: «{name}» не получит сердечко.", ["name": names[0]])
+                                          : tr("Bluetooth выключен: игрушки не получат сердечки."),
+                   action: nil, symbol: "antenna.radiowaves.left.and.right.slash") {}
+        }
     }
 }
 

@@ -97,6 +97,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var devicesProblem: String?
     /// The device cards open in «Устройства», by id (a demo opens one itself).
     @Published var toysPath: [String] = []
+
+    /// A device's card, from a hint on the home screen.
+    func openDevice(_ id: String) {
+        tab = .toys
+        toysPath = [id]
+    }
     /// The pages open in «Настройки».
     @Published var settingsPath: [SettingsPage] = []
 
@@ -505,6 +511,9 @@ final class AppModel: ObservableObject {
     var isQuiet: Bool {
         quietHours?.contains(Date()) == true
     }
+
+    /// Made-up screens only: Bluetooth off for the hint (HomeView's BluetoothBanner).
+    @Published private(set) var demoBluetoothOff = false
 
     // MARK: Notifications
 
@@ -1306,7 +1315,8 @@ final class AppModel: ObservableObject {
     func demoSet(signedIn: Bool, contacts: [Contact], devices: [Device] = [], tab: Tab = .hearts,
                  justSent: String? = nil, outgoing: Outgoing? = nil, anyoneSentAt: Date? = nil, pausedUntil: Date? = nil,
                  receiveHere: Bool = true, quietHours: QuietHours? = nil,
-                 starting: Bool = false, sharedLoveID: Bool = false, notificationsOff: Bool = false) {
+                 starting: Bool = false, sharedLoveID: Bool = false, notificationsOff: Bool = false,
+                 bluetoothOff: Bool = false) {
         self.signedIn = signedIn
         email = signedIn ? "anna@example.com" : nil
         provider = signedIn ? "apple.com" : nil
@@ -1329,6 +1339,7 @@ final class AppModel: ObservableObject {
         self.starting = starting || (signedIn && contacts.isEmpty)
         self.sharedLoveID = sharedLoveID
         demoNotificationsOff = notificationsOff
+        demoBluetoothOff = bluetoothOff
         lastSent = [:]
     }
 }

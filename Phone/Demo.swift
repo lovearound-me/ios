@@ -6,7 +6,7 @@ import Foundation
 struct Demo {
     let name: String
 
-    static let names = ["signin", "home", "sent", "anyone", "empty", "signal", "paused", "offHere", "notifyOff",
+    static let names = ["signin", "home", "sent", "anyone", "empty", "signal", "paused", "offHere", "notifyOff", "hints",
                         "book", "contact", "add", "choose", "toys", "board", "pair", "device", "deviceWho",
                         "deviceDoes", "deviceBoard",
                         "connect", "nearby", "confirmBoard", "wifi", "connected", "toyNotice",
@@ -161,6 +161,20 @@ struct Demo {
             model.demoSet(signedIn: true, contacts: people, receiveHere: false)
         case "notifyOff":
             model.demoSet(signedIn: true, contacts: people, notificationsOff: true)
+        case "hints":
+            // Every hint at once but the notifications': quiet hours now, Bluetooth, a lamp gone quiet, Telegram blocked.
+            let hhmm = DateFormatter()
+            hhmm.dateFormat = "HH:mm"
+            let quiet = QuietHours(from: hhmm.string(from: Date().addingTimeInterval(-3600)),
+                                   to: hhmm.string(from: Date().addingTimeInterval(2 * 3600)), tz: TimeZone.current.identifier)
+            let lost = Demo.allDevices.map { device -> Device in
+                guard device.id == "d2" else { return device }
+                var gone = device
+                gone.online = false
+                gone.last_seen_at = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-9 * 3600))
+                return gone
+            }
+            model.demoSet(signedIn: true, contacts: people, devices: lost, quietHours: quiet, bluetoothOff: true)
         case "signal":
             model.demoSet(signedIn: true, contacts: people)
             Task { @MainActor in
