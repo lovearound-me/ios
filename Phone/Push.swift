@@ -10,6 +10,9 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     static let shared = Push()
 
     @Published private(set) var status: UNAuthorizationStatus = .notDetermined
+    /// Allowed, yet every place a notification shows (lock screen, Notification
+    /// Center, banners) is switched off in the Settings app: a heart shows nowhere.
+    @Published private(set) var hidden = false
     /// Apple's address of this app on this iPhone, as hex.
     @Published private(set) var token: String?
 
@@ -58,7 +61,10 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     /// What iOS allows now (it can change in the Settings app); once
     /// allowed, asks Apple for the token, which comes to `got(_:)`.
     func refresh() async {
-        status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        status = settings.authorizationStatus
+        hidden = allowed && settings.alertSetting == .disabled
+            && settings.lockScreenSetting == .disabled && settings.notificationCenterSetting == .disabled
         if allowed {
             UIApplication.shared.registerForRemoteNotifications()
         }

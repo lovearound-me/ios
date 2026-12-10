@@ -6,7 +6,7 @@ import Foundation
 struct Demo {
     let name: String
 
-    static let names = ["signin", "home", "sent", "anyone", "empty", "signal", "paused", "offHere",
+    static let names = ["signin", "home", "sent", "anyone", "empty", "signal", "paused", "offHere", "notifyOff",
                         "book", "contact", "add", "choose", "toys", "board", "pair", "device", "deviceWho",
                         "deviceDoes", "deviceBoard",
                         "connect", "nearby", "confirmBoard", "wifi", "connected", "toyNotice",
@@ -159,6 +159,8 @@ struct Demo {
             model.demoSet(signedIn: true, contacts: people, pausedUntil: .distantFuture)
         case "offHere":
             model.demoSet(signedIn: true, contacts: people, receiveHere: false)
+        case "notifyOff":
+            model.demoSet(signedIn: true, contacts: people, notificationsOff: true)
         case "signal":
             model.demoSet(signedIn: true, contacts: people)
             Task { @MainActor in

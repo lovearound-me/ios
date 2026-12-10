@@ -5,6 +5,8 @@ import SwiftUI
 /// in «Рядом», and «＋» ends the circles while there is room for more.
 struct HomeView: View {
     @EnvironmentObject var model: AppModel
+    /// What iOS allows changes in the Settings app, behind the model's back.
+    @ObservedObject private var push = Push.shared
 
     var body: some View {
         ScrollView {
@@ -70,6 +72,11 @@ struct HomeView: View {
         } else if model.isPaused {
             Banner(text: tr("{pause}. Сигналы не придут.", ["pause": model.pauseText]),
                    action: tr("Снять паузу"), symbol: "moon.fill") { model.resume() }
+        }
+        if model.notificationsOff {
+            Banner(text: tr("Уведомления выключены: сердечки видно, только когда приложение открыто."),
+                   action: tr("Включить"), symbol: "bell.slash") { Task { await model.turnOnNotifications() } }
+                .accessibilityIdentifier("notificationsOff")
         }
         if model.offline {
             Banner(text: tr("Нет связи с сервером, сигналы сейчас не приходят. Переподключаемся…"),

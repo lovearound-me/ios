@@ -520,6 +520,29 @@ final class AppModel: ObservableObject {
         syncPush()
     }
 
+    /// Takes hearts, but iOS keeps their notifications back: the banner on
+    /// the home screen. Not yet asked counts once our intro was closed.
+    var notificationsOff: Bool {
+        if demo != nil { return demoNotificationsOff }
+        guard signedIn, receiveHere, !notifyIntro else { return false }
+        switch push.status {
+        case .denied: return true
+        case .notDetermined: return defaults.bool(forKey: "notifyIntroSeen")
+        default: return push.hidden
+        }
+    }
+    @Published private(set) var demoNotificationsOff = false
+
+    /// The banner's «Включить»: iOS's question while it was never put,
+    /// otherwise the app's page in the Settings app.
+    func turnOnNotifications() async {
+        if push.status == .notDetermined {
+            await askForNotifications()
+        } else if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+            await UIApplication.shared.open(url)
+        }
+    }
+
     func askForNotifications() async {
         closeNotifyIntro()
         guard demo == nil else { return }
@@ -1283,7 +1306,7 @@ final class AppModel: ObservableObject {
     func demoSet(signedIn: Bool, contacts: [Contact], devices: [Device] = [], tab: Tab = .hearts,
                  justSent: String? = nil, outgoing: Outgoing? = nil, anyoneSentAt: Date? = nil, pausedUntil: Date? = nil,
                  receiveHere: Bool = true, quietHours: QuietHours? = nil,
-                 starting: Bool = false, sharedLoveID: Bool = false) {
+                 starting: Bool = false, sharedLoveID: Bool = false, notificationsOff: Bool = false) {
         self.signedIn = signedIn
         email = signedIn ? "anna@example.com" : nil
         provider = signedIn ? "apple.com" : nil
@@ -1305,6 +1328,7 @@ final class AppModel: ObservableObject {
         // As after a real reload: an empty book starts «С чего начать».
         self.starting = starting || (signedIn && contacts.isEmpty)
         self.sharedLoveID = sharedLoveID
+        demoNotificationsOff = notificationsOff
         lastSent = [:]
     }
 }
