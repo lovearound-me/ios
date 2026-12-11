@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// One of the person's own devices: a phone, a computer, Telegram, a watch,
 /// a lamp, a board (DeviceKinds.swift).
@@ -199,7 +200,8 @@ final class API {
 
     /// Answers the same whether or not the code belongs to anyone.
     func addContact(code: String, label: String, close: Bool, color: Int) async throws -> Contact {
-        try decode(Contact.self, try await request("POST", "v1/contacts", body: ["code": code, "label": label, "close": close, "color": color]))
+        try decode(Contact.self, try await request("POST", "v1/contacts", body: ["code": code, "label": label, "close": close, "color": color],
+                                                   key: Self.newKey()))
     }
 
     func updateContact(_ id: String, label: String? = nil, position: Int? = nil, close: Bool? = nil, color: Int? = nil) async throws {
@@ -216,12 +218,12 @@ final class API {
     }
 
     func signal(_ contactID: String) async throws {
-        _ = try await request("POST", "v1/events", body: ["type": "signal", "to": ["contact": contactID]])
+        _ = try await request("POST", "v1/events", body: ["type": "signal", "to": ["contact": contactID]], key: Self.newKey())
     }
 
     /// 202 even with nobody online to take it; 429 if one already went this hour.
     func signalAnyone() async throws {
-        _ = try await request("POST", "v1/events", body: ["type": "signal", "to": ["anyone": true]])
+        _ = try await request("POST", "v1/events", body: ["type": "signal", "to": ["anyone": true]], key: Self.newKey())
     }
 
     func devices() async throws -> [Device] {
@@ -233,26 +235,28 @@ final class API {
     func addDevice(name: String, capabilities: [String]) async throws -> (Device, String) {
         struct Created: Codable { let device: Device; let token: String }
         let body: [String: Any] = ["name": name, "kind": "custom", "capabilities": capabilities]
-        let created = try decode(Created.self, try await request("POST", "v1/devices", body: body))
+        let created = try decode(Created.self, try await request("POST", "v1/devices", body: body, key: Self.newKey()))
         return (created.device, created.token)
     }
 
     /// A board set up over Bluetooth, once it has joined Wi-Fi: its token
-    /// goes to it over Bluetooth and is never shown.
-    func addBluetoothBoard(name: String, capabilities: [String]) async throws -> (Device, String) {
+    /// goes to it over Bluetooth and is never shown. `key`: the same for a
+    /// setup's tries, so a repeat after a lost answer makes no second device.
+    func addBluetoothBoard(name: String, capabilities: [String], key: String) async throws -> (Device, String) {
         struct Created: Codable { let device: Device; let token: String }
         let body: [String: Any] = ["name": name, "setup": "bluetooth", "capabilities": capabilities,
                                    "tz": TimeZone.current.identifier]
-        let created = try decode(Created.self, try await request("POST", "v1/devices", body: body))
+        let created = try decode(Created.self, try await request("POST", "v1/devices", body: body, key: key))
         return (created.device, created.token)
     }
 
     /// A Bluetooth-only toy: no token, this phone talks to the server for it.
-    func addToy(name: String, capabilities: [String]) async throws -> Device {
+    /// `key` as for a board.
+    func addToy(name: String, capabilities: [String], key: String) async throws -> Device {
         struct Created: Codable { let device: Device }
         let body: [String: Any] = ["name": name, "setup": "bluetooth", "link": "phone", "capabilities": capabilities,
                                    "tz": TimeZone.current.identifier]
-        return try decode(Created.self, try await request("POST", "v1/devices", body: body)).device
+        return try decode(Created.self, try await request("POST", "v1/devices", body: body, key: key)).device
     }
 
     /// Merged into what was set before; `null` is back to the default. The
@@ -286,7 +290,7 @@ final class API {
 
     /// A toy's button: the target is a signal's `to`, pasted as it is.
     func signal(to target: Any) async throws {
-        _ = try await request("POST", "v1/events", body: ["type": "signal", "to": target])
+        _ = try await request("POST", "v1/events", body: ["type": "signal", "to": target], key: Self.newKey())
     }
 
     func deleteDevice(_ id: String) async throws {
@@ -319,7 +323,7 @@ final class API {
     func makePhone(name: String) async throws -> Device {
         struct Created: Codable { let device: Device }
         let body: [String: Any] = ["kind": "ios", "name": name, "capabilities": ["receive"]]
-        return try decode(Created.self, try await request("POST", "v1/devices", body: body)).device
+        return try decode(Created.self, try await request("POST", "v1/devices", body: body, key: Self.newKey())).device
     }
 
     /// Apple's address of this iPhone for its own device; the server drops
@@ -347,13 +351,37 @@ final class API {
         _ = try await request("DELETE", "v1/me")
     }
 
-    private func request(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> Data {
-        for attempt in 0..<2 {
+    /// A fresh `Idempotency-Key`: one per thing to create, kept for its repeats.
+    static func newKey() -> String {
+        UUID().uuidString
+    }
+
+    private static let log = Logger(subsystem: "me.lovearound.ios", category: "api")
+
+    /// Failures where the request never left the phone: no network yet, the
+    /// host not reached. Any request may go again.
+    private static let neverSent: Set<URLError.Code> = [.notConnectedToInternet, .cannotConnectToHost,
+                                                        .cannotFindHost, .dnsLookupFailed]
+
+    /// POSTs that do the same however often they come.
+    private static let samePOSTs = ["v1/pairing/find"]
+
+    /// `key`: sent as `Idempotency-Key` with a POST that creates something,
+    /// so the server answers a repeat (ours below, or a caller's) with what
+    /// it answered the first time instead of making a second one.
+    private func request(_ method: String, _ path: String, body: [String: Any]? = nil, key: String? = nil) async throws -> Data {
+        // A POST that creates is repeated only with its key: without one, a
+        // request that did reach the server would make a second thing.
+        let repeatable = method != "POST" || key != nil || Self.samePOSTs.contains(path)
+        var refreshed = false
+        var retried = false
+        while true {
             var req = URLRequest(url: Config.apiBase.appendingPathComponent(path))
             req.httpMethod = method
-            let token = try await auth.token(forceRefresh: attempt > 0)
+            let token = try await auth.token(forceRefresh: refreshed)
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             req.setValue(Config.client, forHTTPHeaderField: "X-Client")
+            if let key { req.setValue(key, forHTTPHeaderField: "Idempotency-Key") }
             if let body {
                 req.httpBody = try JSONSerialization.data(withJSONObject: body)
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -363,13 +391,24 @@ final class API {
             do {
                 (data, resp) = try await URLSession.shared.data(for: req)
             } catch {
+                let code = (error as? URLError)?.code
+                Self.log.error("\(method, privacy: .public) \(path, privacy: .public): URLError \(code?.rawValue ?? 0, privacy: .public) \(error.localizedDescription, privacy: .public)")
+                // Once more, a moment later: a pooled connection the load
+                // balancer had closed (-1005: iOS repeats a GET by itself, not
+                // a POST), or the network not quite back after a while away.
+                if !retried, let code, (code == .networkConnectionLost && repeatable) || Self.neverSent.contains(code) {
+                    retried = true
+                    try? await Task.sleep(nanoseconds: code == .networkConnectionLost ? 300_000_000 : 1_000_000_000)
+                    continue
+                }
                 throw APIError.network
             }
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             // Once more with a fresh token. Refused again, it stays a 401 and
             // the session is kept: Firebase has just renewed it, so the fault
             // is on the server's side, and signing out would not mend it.
-            if status == 401 && attempt == 0 {
+            if status == 401 && !refreshed {
+                refreshed = true
                 continue
             }
             guard (200..<300).contains(status) else {
@@ -390,7 +429,6 @@ final class API {
             }
             return data
         }
-        throw APIError.status(401, "unauthorized")
     }
 
     private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {

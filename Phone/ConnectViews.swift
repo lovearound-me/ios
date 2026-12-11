@@ -50,6 +50,14 @@ final class ConnectFlow: ObservableObject {
     @Published var pairing = false
     /// A board that can do both: through this iPhone rather than its own Wi-Fi.
     @Published var throughPhone = false
+    /// The pairing failed on iOS's old key: the person forgets the device in
+    /// Settings and tries again.
+    @Published var stale = false
+    /// The board became a toy this iPhone removed once.
+    @Published var switchedBefore = false
+    /// Making the device on the server failed on the network: once more,
+    /// after a moment, before it is an error.
+    @Published var retrying = false
 
     /// Set up again: the same device, a new token.
     let again: Device?
@@ -106,6 +114,7 @@ final class ConnectFlow: ObservableObject {
         guard let picked, !pairing else { return }
         pairing = true
         problem = nil
+        stale = false
         Task {
             defer { pairing = false }
             do {
@@ -113,8 +122,31 @@ final class ConnectFlow: ObservableObject {
                 model.toys.stopSearch()
                 path.append(.confirm)
             } catch {
+                stale = Self.isStale(error)
                 problem = (error as? LocalizedError)?.errorDescription ?? tr("Не получилось, попробуй ещё раз")
             }
+        }
+    }
+
+    private static func isStale(_ error: Error) -> Bool {
+        if case SetupError.staleBond = error { return true }
+        return false
+    }
+
+    /// Makes the device on the server, with one `Idempotency-Key` for both
+    /// tries: a network failure gets «Не получилось, пробуем ещё раз…» and
+    /// one more go, and if the first did reach the server, the second gets
+    /// the same device back instead of a new one. A failure after the device
+    /// was made (`MadeAndDropped`) is not tried again here.
+    private func creating<T>(_ make: (String) async throws -> T) async throws -> T {
+        let key = API.newKey()
+        do {
+            return try await make(key)
+        } catch APIError.network {
+            retrying = true
+            defer { retrying = false }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            return try await make(key)
         }
     }
 
@@ -168,10 +200,11 @@ final class ConnectFlow: ObservableObject {
             do {
                 let token: String
                 if let again {
-                    token = try await model.newDeviceToken(again)
+                    token = try await creating { _ in try await model.newDeviceToken(again) }
                     device = again
                 } else {
-                    let made = try await model.makeBoard(name: trimmedName, about: raw)
+                    let name = trimmedName
+                    let made = try await creating { key in try await model.makeBoard(name: name, about: self.raw, key: key) }
                     (device, token) = (made.0, made.1)
                 }
                 // The board drops Bluetooth once it has the token, and its
@@ -206,34 +239,56 @@ final class ConnectFlow: ObservableObject {
     /// Through this iPhone: the board is told so over its setup link, comes
     /// back a few seconds later as a Bluetooth toy (its own address, the same
     /// name), and is paired and added like any toy. Set up again, the old
-    /// device goes once the new one is in.
+    /// device goes once the new one is in. Again after a failed pairing
+    /// («Попробовать снова»), it starts from the toy the board became.
     func connectThroughPhone(model: AppModel) {
-        guard let link, let picked, !running else { return }
+        guard let picked, link != nil || switchedToy != nil, !running else { return }
         running = true
         failed = nil
+        stale = false
         marks = [.doing, .waiting, .waiting]
-        path.append(.progress)
+        if path.last != .progress { path.append(.progress) }
         Task {
             defer { running = false }
             do {
-                try await link.sendPhoneLink()
-                link.close()
-                self.link = nil
-                let toy = try await findSwitched(picked.name, model: model)
-                switchedToy = toy
+                let toy: UUID
+                if let switchedToy {
+                    toy = switchedToy
+                } else {
+                    guard let link else { throw SetupError.connection }
+                    try await link.sendPhoneLink()
+                    link.close()
+                    self.link = nil
+                    toy = try await findSwitched(picked.name, model: model)
+                    switchedToy = toy
+                    switchedBefore = model.demo == nil && model.toys.wasRemoved(toy)
+                }
                 let said = try await model.toys.pair(toy)
                 if model.demo == nil { take(said, fallback: picked.name) }
                 model.toys.stopSearch()
                 marks = [.done, .doing, .waiting]
-                let device = try await model.makeToy(name: trimmedName, about: raw, peripheral: toy)
+                let name = trimmedName
+                let device = try await creating { key in
+                    try await model.makeToy(name: name, about: self.raw, peripheral: toy, key: key)
+                }
                 if let again { await model.removeDevice(again) }
                 marks = [.done, .done, .done]
                 made = device
             } catch {
-                link.close()
-                self.link = nil
+                link?.close()
+                link = nil
+                stale = Self.isStale(error)
                 failed = message(error)
             }
+        }
+    }
+
+    /// «Попробовать снова» after the person forgot the device in Settings.
+    func retryPairing(model: AppModel) {
+        if throughPhone {
+            connectThroughPhone(model: model)
+        } else {
+            pairToy(model: model)
         }
     }
 
@@ -261,7 +316,10 @@ final class ConnectFlow: ObservableObject {
         Task {
             defer { running = false }
             do {
-                let device = try await model.makeToy(name: trimmedName, about: raw, peripheral: picked.id)
+                let name = trimmedName
+                let device = try await creating { key in
+                    try await model.makeToy(name: name, about: self.raw, peripheral: picked.id, key: key)
+                }
                 marks = [.done, .done, .done]
                 made = device
             } catch {
@@ -276,6 +334,7 @@ final class ConnectFlow: ObservableObject {
     }
 
     private func message(_ error: Error) -> String {
+        let error = (error as? MadeAndDropped)?.error ?? error
         if case APIError.status(409, let code) = error, ["too many devices", "too_many_devices"].contains(code) {
             return tr("Устройств уже много, отключи лишние")
         }
@@ -288,8 +347,11 @@ final class ConnectFlow: ObservableObject {
         link = nil
         failed = nil
         problem = nil
+        stale = false
+        retrying = false
         if let switchedToy, made == nil { model.toys.drop(switchedToy) }
         switchedToy = nil
+        switchedBefore = false
         throughPhone = false
         picked = nil
         about = nil
@@ -578,6 +640,11 @@ private struct NearbyList: View {
                      + (found.veryNear ? tr("совсем рядом") : tr("в паре метров")))
                     .font(.app(13))
                     .foregroundStyle(Theme.muted)
+                if found.before {
+                    Label(tr("уже подключали к этому iPhone"), systemImage: "exclamationmark.triangle")
+                        .font(.app(13))
+                        .foregroundStyle(Theme.star)
+                }
             }
             Spacer()
             if flow.connectingTo == found.id {
@@ -646,9 +713,14 @@ struct ToyNoticeView: View {
                 .foregroundStyle(Theme.ok)
                 .listRowBackground(Theme.ok.opacity(0.14))
             } footer: {
-                if let problem = flow.problem {
+                if let problem = flow.problem, !flow.stale {
                     Text(problem).foregroundStyle(Theme.danger)
                 }
+            }
+            if flow.stale {
+                StaleBondSection(retry: { flow.retryPairing(model: model) }, busy: flow.pairing)
+            } else if flow.picked?.before == true {
+                BeforeSection()
             }
         }
         .scrollContentBackground(.hidden)
@@ -668,6 +740,61 @@ struct ToyNoticeView: View {
             .padding(.bottom, 12)
             .background(Theme.paper)
             .accessibilityIdentifier("toyNoticeNext")
+        }
+    }
+}
+
+/// The pairing failed on a key iOS still keeps from before: what to do in
+/// Settings, which no app can do for the person. iOS opens only the app's own
+/// page there; Bluetooth is one step back from it.
+struct StaleBondSection: View {
+    /// «Попробовать снова» in the section; nil where it is the page's own button.
+    let retry: (() -> Void)?
+    let busy: Bool
+
+    var body: some View {
+        Section {
+            Label {
+                Text(SetupError.staleBond.errorDescription ?? "")
+                    .font(.app(15))
+                    .foregroundStyle(Theme.ink)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Theme.danger)
+            }
+            .accessibilityIdentifier("staleBond")
+            Button(tr("Открыть настройки")) {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            }
+            if let retry {
+                Button(action: retry) {
+                    if busy {
+                        ProgressView()
+                    } else {
+                        Text(tr("Попробовать снова"))
+                    }
+                }
+                .disabled(busy)
+                .accessibilityIdentifier("retryPairing")
+            }
+        }
+        .listRowBackground(Theme.dangerSoft)
+    }
+}
+
+/// A toy this iPhone removed once is found again: it may need forgetting in
+/// Settings first, said before it fails.
+struct BeforeSection: View {
+    var body: some View {
+        Section {
+            Label {
+                Text(tr("Его уже подключали к этому iPhone. Если связаться не выйдет, убери его в Настройках → Bluetooth («Забыть это устройство») и попробуй снова."))
+                    .font(.app(14))
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+            }
+            .foregroundStyle(Theme.ink)
+            .listRowBackground(Theme.star.opacity(0.18))
         }
     }
 }
@@ -1012,13 +1139,22 @@ struct ConnectProgressView: View {
                     }
                 }
             } footer: {
-                if let failed = flow.failed {
+                if flow.stale {
+                    EmptyView()
+                } else if let failed = flow.failed {
                     Text(failed).foregroundStyle(Theme.danger)
+                } else if flow.retrying {
+                    Text(tr("Не получилось, пробуем ещё раз…"))
                 } else if !flow.asToy, !flow.finished {
                     Text(tr("Не подошёл пароль? Вернём на шаг с Wi-Fi, а в аккаунте ничего лишнего не останется."))
                 }
             }
             .listRowBackground(Theme.field)
+            if flow.stale {
+                StaleBondSection(retry: nil, busy: false)
+            } else if flow.switchedBefore, !flow.finished, flow.failed == nil {
+                BeforeSection()
+            }
         }
         .scrollContentBackground(.hidden)
         .background(Theme.paper)
@@ -1055,8 +1191,13 @@ struct ConnectProgressView: View {
                     .buttonStyle(WideButton(filled: true))
                     .accessibilityIdentifier("connectSetUp")
                 } else if flow.failed != nil {
+                    if flow.stale {
+                        Button(tr("Попробовать снова")) { flow.retryPairing(model: model) }
+                            .buttonStyle(WideButton(filled: true))
+                            .accessibilityIdentifier("retryPairing")
+                    }
                     Button(tr("Начать заново")) { flow.startOver(model: model) }
-                        .buttonStyle(WideButton(filled: true))
+                        .buttonStyle(WideButton(filled: !flow.stale))
                 }
             }
             .padding(.horizontal, 16)

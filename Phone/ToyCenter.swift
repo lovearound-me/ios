@@ -36,6 +36,8 @@ final class ToyCenter: NSObject, ObservableObject {
         var rssi: Int
         var toy: Bool
         var seen = Date()
+        /// A toy this iPhone removed once: iOS may still hold a key it erased.
+        var before = false
 
         var veryNear: Bool { rssi >= -60 }
     }
@@ -69,6 +71,10 @@ final class ToyCenter: NSObject, ObservableObject {
     private final class Peer {
         let peripheral: CBPeripheral
         var device: String?
+        /// How far a pairing got, and since when: a step that takes too long
+        /// ends it (`pair`).
+        var stage = Stage.connecting
+        var since = Date()
         var rx: CBCharacteristic?
         var ready = false
         var incoming = Data()
@@ -80,7 +86,27 @@ final class ToyCenter: NSObject, ObservableObject {
         init(_ peripheral: CBPeripheral) {
             self.peripheral = peripheral
         }
+
+        func reached(_ stage: Stage) {
+            self.stage = stage
+            since = Date()
+        }
     }
+
+    /// A pairing's steps: the link; its encryption (iOS asks, or uses the key
+    /// it keeps); the toy's `about`.
+    private enum Stage {
+        case connecting, securing, listening
+    }
+
+    /// How long each step may take. The person answers iOS's question while
+    /// securing; a refused old key fails in a second or two.
+    private static let connectingFor: TimeInterval = 20
+    private static let securingFor: TimeInterval = 45
+    private static let listeningFor: TimeInterval = 12
+    /// A failed encryption sooner than this is iOS's old key, not the person
+    /// saying no to the question.
+    private static let refusedWithin: TimeInterval = 6
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -97,6 +123,18 @@ final class ToyCenter: NSObject, ObservableObject {
 
     func isMine(_ device: String) -> Bool {
         demo || known[device] != nil
+    }
+
+    /// The peripherals this iPhone removed. iOS keeps its half of a bond
+    /// until the person forgets it in Settings; a toy that erased its own
+    /// half refuses that old key, so the same one found again may need it.
+    private var removed: Set<String> {
+        get { Set(defaults.stringArray(forKey: "removedToys") ?? []) }
+        set { defaults.set(Array(newValue).sorted(), forKey: "removedToys") }
+    }
+
+    func wasRemoved(_ id: UUID) -> Bool {
+        removed.contains(id.uuidString)
     }
 
     /// At launch: with a toy of this phone's, the radio goes on and the
@@ -177,23 +215,62 @@ final class ToyCenter: NSObject, ObservableObject {
         peers[id] = peer
         peripheral.delegate = self
         if let about = peer.about, peer.ready { return about }
-        // The person has iOS's pairing question to answer: a minute.
-        let timeout = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 60_000_000_000)
-            guard !Task.isCancelled, let self, let peer = self.peers[id], let waiting = peer.waiting else { return }
-            peer.waiting = nil
-            waiting.resume(throwing: SetupError.pairing)
-            if peer.device == nil { self.drop(id) }
+        // Never forever: each step has its time, and one that overstays ends
+        // the pairing with what it most likely means.
+        let watchdog = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled, let self, let peer = self.peers[id], peer.waiting != nil else { return }
+                let waited = -peer.since.timeIntervalSinceNow
+                switch peer.stage {
+                case .connecting where waited > Self.connectingFor:
+                    self.fail(id, .connection)
+                case .securing where waited > Self.securingFor:
+                    self.fail(id, self.wasRemoved(id) ? .staleBond : .pairing)
+                case .listening where waited > Self.listeningFor:
+                    self.fail(id, .about)
+                default:
+                    break
+                }
+            }
         }
-        defer { timeout.cancel() }
+        defer { watchdog.cancel() }
         return try await withCheckedThrowingContinuation { done in
             peer.waiting?.resume(throwing: SetupError.pairing)
             peer.waiting = done
             if peripheral.state == .connected {
+                peer.reached(.securing)
                 peripheral.discoverServices([Self.service, Self.batteryService])
             } else {
+                peer.reached(.connecting)
                 central.connect(peripheral)
             }
+        }
+    }
+
+    /// A pairing that failed: it says why, and the link is let go.
+    private func fail(_ id: UUID, _ error: SetupError) {
+        guard let peer = peers[id], let waiting = peer.waiting else { return }
+        peer.waiting = nil
+        waiting.resume(throwing: error)
+        if peer.device == nil { drop(id) }
+    }
+
+    /// Why a link that was being paired broke: iOS's old key refused (the
+    /// person has to forget the device in Settings), the question turned
+    /// down, or the link itself.
+    private func why(_ peer: Peer, _ error: Error?) -> SetupError {
+        if let error = error as? CBError, error.code == .peerRemovedPairingInformation { return .staleBond }
+        let quick = -peer.since.timeIntervalSinceNow < Self.refusedWithin
+        let before = wasRemoved(peer.peripheral.identifier)
+        if let error = error as? CBATTError, [.insufficientEncryption, .insufficientAuthentication].contains(error.code) {
+            return quick || before ? .staleBond : .pairing
+        }
+        switch peer.stage {
+        case .connecting: return .connection
+        // Dropped right after the encryption began: the toy refused the key.
+        case .securing: return quick || before ? .staleBond : .pairing
+        case .listening: return .connection
         }
     }
 
@@ -204,6 +281,7 @@ final class ToyCenter: NSObject, ObservableObject {
             return
         }
         known[device] = id.uuidString
+        removed.remove(id.uuidString)
         guard let peer = peers[id] else { return }
         peer.device = device
         if peer.ready { near.insert(device) }
@@ -250,8 +328,8 @@ final class ToyCenter: NSObject, ObservableObject {
         return true
     }
 
-    /// «Отключить»: the toy erases its bond and its values, if it is near.
-    /// True when it heard.
+    /// «Отключить»: the toy forgets the account and its values, if it is
+    /// near; true when it heard. Its peripheral is remembered as removed.
     func forget(_ device: String) -> Bool {
         let heard = send(["type": "forget"], to: device)
         guard !demo else {
@@ -260,6 +338,7 @@ final class ToyCenter: NSObject, ObservableObject {
         }
         let id = known[device].flatMap(UUID.init(uuidString:))
         known[device] = nil
+        if let id { removed.insert(id.uuidString) }
         near.remove(device)
         if let id, let peer = peers[id] {
             peer.device = nil
@@ -316,7 +395,7 @@ final class ToyCenter: NSObject, ObservableObject {
         }
     }
 
-    private func lost(_ peer: Peer, failed: Bool = false) {
+    private func lost(_ peer: Peer, failed: Bool = false, error: Error? = nil) {
         // A half-received message goes with the link.
         peer.incoming = Data()
         peer.outbox = []
@@ -325,7 +404,7 @@ final class ToyCenter: NSObject, ObservableObject {
         peer.rx = nil
         if let waiting = peer.waiting, failed {
             peer.waiting = nil
-            waiting.resume(throwing: SetupError.pairing)
+            waiting.resume(throwing: why(peer, error))
         }
         guard let device = peer.device else { return }
         near.remove(device)
@@ -394,7 +473,8 @@ extension ToyCenter: @preconcurrency CBCentralManagerDelegate {
         guard toy || name.hasPrefix(ESPBoardLink.namePrefix) else { return }
         // A toy already this phone's is not waiting to be set up.
         if toy, known.values.contains(peripheral.identifier.uuidString) { return }
-        let entry = Found(id: peripheral.identifier, name: name.isEmpty ? "Love Around" : name, rssi: rssi, toy: toy)
+        let entry = Found(id: peripheral.identifier, name: name.isEmpty ? "Love Around" : name, rssi: rssi, toy: toy,
+                          before: toy && wasRemoved(peripheral.identifier))
         if let i = found.firstIndex(where: { $0.id == entry.id }) {
             // The list doesn't jump with every packet: only a real change.
             if found[i].name != entry.name || found[i].veryNear != entry.veryNear || found[i].toy != toy {
@@ -413,15 +493,16 @@ extension ToyCenter: @preconcurrency CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         peripheral.delegate = self
+        peers[peripheral.identifier]?.reached(.securing)
         peripheral.discoverServices([Self.service, Self.batteryService])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        if let peer = peers[peripheral.identifier] { lost(peer, failed: true) }
+        if let peer = peers[peripheral.identifier] { lost(peer, failed: true, error: error) }
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        if let peer = peers[peripheral.identifier] { lost(peer, failed: true) }
+        if let peer = peers[peripheral.identifier] { lost(peer, failed: true, error: error) }
     }
 }
 
@@ -446,6 +527,7 @@ extension ToyCenter: @preconcurrency CBPeripheralDelegate {
                 peer.rx = characteristic
             case Self.tx:
                 // The first touch of an encrypted characteristic: iOS pairs here.
+                peer.reached(.securing)
                 peripheral.setNotifyValue(true, for: characteristic)
             case Self.batteryLevel:
                 peripheral.readValue(for: characteristic)
@@ -460,11 +542,12 @@ extension ToyCenter: @preconcurrency CBPeripheralDelegate {
         guard characteristic.uuid == Self.tx, let peer = peers[peripheral.identifier] else { return }
         guard error == nil, characteristic.isNotifying else {
             // Not the bonded phone, or the pairing was turned down.
-            lost(peer, failed: true)
+            lost(peer, failed: true, error: error)
             if peer.device == nil { central?.cancelPeripheralConnection(peripheral) }
             return
         }
         peer.ready = true
+        peer.reached(.listening)
         if let device = peer.device {
             near.insert(device)
             onNear(device)

@@ -1,5 +1,14 @@
 import Foundation
 
+/// A setup step after the device was made on the server failed, and the
+/// device was removed again: a new try needs a new `Idempotency-Key`, or the
+/// server would answer with the removed one.
+struct MadeAndDropped: LocalizedError {
+    let error: Error
+
+    var errorDescription: String? { (error as? LocalizedError)?.errorDescription }
+}
+
 /// Device protocol v1 on the model: values and «Проверить», the steps of a
 /// setup over Bluetooth, and the Bluetooth-only toys this phone talks for.
 extension AppModel {
@@ -137,7 +146,8 @@ extension AppModel {
     /// The board has joined Wi-Fi: only now is it made on the server, so a
     /// wrong password leaves nothing in the account. Its token goes to it
     /// over Bluetooth and is never shown.
-    func makeBoard(name: String, about: [String: Any]) async throws -> (Device, String) {
+    /// `key`: the setup's `Idempotency-Key`, the same for its tries.
+    func makeBoard(name: String, about: [String: Any], key: String) async throws -> (Device, String) {
         let wants = (about["wants"] as? [String] ?? ["receive"]).filter { ["receive", "send"].contains($0) }
         if demo != nil {
             var device = Demo.ring(id: UUID().uuidString, name: name)
@@ -148,7 +158,7 @@ extension AppModel {
             devices.append(device)
             return (device, "dev_demo_7Hq2kLx9WbN4sP0aZr")
         }
-        let (device, token) = try await api.addBluetoothBoard(name: name, capabilities: wants)
+        let (device, token) = try await api.addBluetoothBoard(name: name, capabilities: wants, key: key)
         replace(device)
         return (device, token)
     }
@@ -185,7 +195,9 @@ extension AppModel {
 
     /// A Bluetooth-only toy joins: made on the server without a token, its
     /// `about` posted for it, its settings written to it.
-    func makeToy(name: String, about: [String: Any], peripheral: UUID) async throws -> Device {
+    /// `key` as for a board; a failure after the device was made comes as
+    /// `MadeAndDropped`.
+    func makeToy(name: String, about: [String: Any], peripheral: UUID, key: String) async throws -> Device {
         let wants = (about["wants"] as? [String] ?? ["receive"]).filter { ["receive", "send"].contains($0) }
         if demo != nil {
             let device = Demo.band(id: UUID().uuidString, name: name)
@@ -193,7 +205,7 @@ extension AppModel {
             toys.adopt(peripheral, as: device.id)
             return device
         }
-        let device = try await api.addToy(name: name, capabilities: wants)
+        let device = try await api.addToy(name: name, capabilities: wants, key: key)
         replace(device)
         toys.adopt(peripheral, as: device.id)
         do {
@@ -203,7 +215,7 @@ extension AppModel {
         } catch {
             _ = toys.forget(device.id)
             await dropUnfinished(device.id)
-            throw error
+            throw MadeAndDropped(error: error)
         }
         await loadDevices()
         return devices.first { $0.id == device.id } ?? device
@@ -254,8 +266,9 @@ extension AppModel {
         for device in devices where device.throughPhone { writeContacts(device) }
     }
 
-    /// «Отключить»: a toy erases its bond if it is near; either way iOS
-    /// keeps its own, which only the person can remove.
+    /// «Отключить»: a toy near forgets the account (ours keep their Bluetooth
+    /// keys, so this iPhone can add them again; others may erase them);
+    /// either way iOS keeps its own key, which only the person can remove.
     func forgetDevice(_ device: Device) {
         rememberWifi(device.id, nil)
         guard device.throughPhone else { return }

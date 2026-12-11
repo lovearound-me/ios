@@ -34,7 +34,7 @@ final class AppModel: ObservableObject {
     struct ToyGone: Identifiable {
         let id = UUID()
         let name: String
-        /// The toy was near and erased its side.
+        /// The toy was near and heard `forget`.
         let heard: Bool
     }
 

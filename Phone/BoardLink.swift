@@ -27,6 +27,9 @@ enum SetupError: LocalizedError {
     case token
     case neverOnline
     case pairing
+    /// iOS still holds a key from before that the device no longer has: only
+    /// the person can forget it, in Settings.
+    case staleBond
 
     var errorDescription: String? {
         switch self {
@@ -39,6 +42,7 @@ enum SetupError: LocalizedError {
         case .token: return tr("Не получилось передать устройству его ключ. В аккаунте ничего не осталось, попробуй ещё раз.")
         case .neverOnline: return tr("Устройство подключилось к Wi-Fi, но не вышло на связь с сервером. В аккаунте ничего не осталось, попробуй ещё раз.")
         case .pairing: return tr("Не получилось связаться с игрушкой. Проверь, что она в режиме настройки, и согласись на запрос iOS о сопряжении.")
+        case .staleBond: return tr("Это устройство осталось в Настройках → Bluetooth. Нажми ⓘ → «Забыть это устройство» и попробуй снова.")
         }
     }
 }
