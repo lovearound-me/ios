@@ -370,6 +370,8 @@ final class AppModel: ObservableObject {
             if Self.appRequiresVerify && provider == "password" && !auth.verified { requireVerify() }
         } catch let error as AuthError where error.endsSession {
             signOut()
+        } catch let error as APIError where error.notVerified {
+            // «Проверь почту» is up already (api.onNotVerified): no other word.
         } catch {
             if !loaded { show(tr("Нет связи с сервером. Попробуем ещё раз чуть позже."), failed: true) }
         }
