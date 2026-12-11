@@ -22,14 +22,15 @@ iPhone's receiving off.
   signs in or makes the account, with «Забыли пароль?», as on the site. One
   account per email: an email whose account was made another way is told to
   sign in that way. The app keeps the Firebase refresh token in the Keychain.
-- **«Проверь почту»** (`Phone/VerifyView.swift`): an email account whose
-  address isn't confirmed gets Firebase's email with a link
+- **«Проверь почту»** (`Phone/VerifyView.swift`): an account made here with
+  an email and a password gets Firebase's email with a link
   (`accounts:sendOobCode` VERIFY_EMAIL, in the app's language) and this
-  screen at every start and sign-in, without «Позже»: the book, the socket
-  and push wait for the link. «Я подтвердил(а)» (and coming back to the app)
-  looks the account up and takes a fresh ID token, which then carries
-  `email_verified`. The server does not check yet; its 403
-  `email_not_verified` (a check it will switch on later) brings the same screen.
+  screen with «Позже». The server's 403 `email_not_verified` (a check it will
+  switch on later) brings it without «Позже»: the book, the socket and push
+  wait for the link. `AppModel.appRequiresVerify` (off) would do that for
+  every unconfirmed email account at start and sign-in, without the server.
+  «Я подтвердил(а)» (and coming back to the app) looks the account up and
+  takes a fresh ID token, which then carries `email_verified`.
 - **Notifications** are asked for once after signing in, after a screen of
   ours that says what they are for; «Не сейчас» leaves it to Settings.
 - **«Сердечки»** (variant Б of the mockups): a big heart for «Кому-нибудь на

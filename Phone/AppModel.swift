@@ -64,6 +64,10 @@ final class AppModel: ObservableObject {
 
     /// The circle for «Кому-нибудь на свете» in `justSent`.
     static let anyoneID = "anyone"
+    /// The switch: true holds every email account whose address isn't
+    /// confirmed at «Проверь почту» without «Позже». Off, only the server's
+    /// 403 email_not_verified does; a new account sees the screen with «Позже».
+    static let appRequiresVerify = false
     /// «Рядом» holds 12 at most: the server refuses a 13th.
     static let maxClose = 12
 
@@ -77,10 +81,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var signedIn = false
     @Published private(set) var email: String?
     @Published private(set) var provider: String?
-    /// «Проверь почту» is up: an account with an email and a password whose
-    /// address isn't confirmed (at sign-in, at start, or the server's 403
-    /// email_not_verified). Nothing else goes on until the link is pressed.
+    /// «Проверь почту» is up: after the server's 403 email_not_verified (or,
+    /// with appRequiresVerify, for any email account whose address isn't
+    /// confirmed) nothing else goes on until the link is pressed; right after
+    /// making an account, with «Позже» (verifyCanWait).
     @Published private(set) var verifying = false
+    /// The screen has «Позже»: the app goes on behind it.
+    @Published private(set) var verifyCanWait = false
     /// The account was made just now: the screen says the email went out.
     @Published private(set) var verifyMade = false
     /// When the last email with the link went from here: one a minute at most.
@@ -331,7 +338,7 @@ final class AppModel: ObservableObject {
         // Back from the email, maybe confirmed: a quiet look, and nothing else till then.
         if verifying {
             Task { await checkVerified(quiet: true) }
-            return
+            if !verifyCanWait { return }
         }
         if let until = pausedUntil, until <= Date() { pausedUntil = nil }
         if receiveHere { stream.start() }
@@ -360,7 +367,7 @@ final class AppModel: ObservableObject {
             keepForNextStart()
             provider = auth.provider
             // An account made before the check, opened in this version for the first time.
-            if provider == "password" && !auth.verified { requireVerify() }
+            if Self.appRequiresVerify && provider == "password" && !auth.verified { requireVerify() }
         } catch let error as AuthError where error.endsSession {
             signOut()
         } catch {
@@ -1172,7 +1179,8 @@ final class AppModel: ObservableObject {
         provider = auth.provider
         tab = .hearts
         if !defaults.bool(forKey: "howItWorksSeen") { howItWorks = true }
-        if provider == "password" && !auth.verified {
+        let unconfirmed = provider == "password" && !auth.verified
+        if unconfirmed && Self.appRequiresVerify {
             // The address first; the book, the socket and an add or a
             // pairing waiting here come after the link (checkVerified).
             verifyMade = made
@@ -1182,6 +1190,19 @@ final class AppModel: ObservableObject {
         if receiveHere { stream.start() }
         Task { await reload() }
         Task { await refreshPush() }
+        if unconfirmed && made {
+            // Just made: the email went; the screen says so, with «Позже»,
+            // and an add or a pairing waiting here comes after it.
+            verifyMade = true
+            verifyCanWait = true
+            verifying = true
+            return
+        }
+        openPending()
+    }
+
+    /// An add or a pairing that waited for sign-in (and for «Проверь почту»).
+    private func openPending() {
         if let invite = pendingAdd {
             pendingAdd = nil
             openAdding(invite)
@@ -1196,12 +1217,22 @@ final class AppModel: ObservableObject {
     /// An email account whose address isn't confirmed, or the server refused
     /// it so: «Проверь почту», the socket at rest, until the link.
     private func requireVerify() {
-        guard signedIn, !verifying else { return }
+        guard signedIn, !verifying || verifyCanWait else { return }
         stream.stop()
+        verifyCanWait = false
         verifying = true
         if demo == nil { defaults.set(true, forKey: "verifyNeeded") }
         // An account made before there were emails, or one sent long ago: one goes now.
         if Date().timeIntervalSince(verifySentAt) > 3600 { Task { await sendVerification() } }
+    }
+
+    /// «Позже»: on to the app, only while the server doesn't ask for it.
+    func laterVerify() {
+        guard verifying, verifyCanWait else { return }
+        verifying = false
+        verifyCanWait = false
+        verifyMade = false
+        openPending()
     }
 
     /// The email with the link; what went wrong, or nil.
@@ -1232,19 +1263,17 @@ final class AppModel: ObservableObject {
         guard done else {
             return quiet ? nil : tr("Пока не видим подтверждения. Нажми ссылку в письме и попробуй ещё раз.")
         }
+        let waited = !verifyCanWait
         verifying = false
+        verifyCanWait = false
         verifyMade = false
         defaults.removeObject(forKey: "verifyNeeded")
-        if receiveHere { stream.start() }
-        Task { await reload() }
-        Task { await refreshPush() }
-        if let invite = pendingAdd {
-            pendingAdd = nil
-            openAdding(invite)
-        } else if let code = pendingPair {
-            pendingPair = nil
-            openPairing(code)
+        if waited {
+            if receiveHere { stream.start() }
+            Task { await reload() }
+            Task { await refreshPush() }
         }
+        openPending()
         return nil
     }
 
@@ -1287,6 +1316,7 @@ final class AppModel: ObservableObject {
         email = nil
         provider = nil
         verifying = false
+        verifyCanWait = false
         verifyMade = false
         if demo == nil { defaults.removeObject(forKey: "verifyNeeded") }
         inviteURL = nil
@@ -1401,11 +1431,12 @@ final class AppModel: ObservableObject {
         howItWorks = true
     }
 
-    /// `made`: the account was made just now; otherwise one made before, opened again.
+    /// `made`: the account was made just now (with «Позже»); otherwise the server asked for it.
     func demoShowVerify(made: Bool) {
         provider = "password"
         verifySentAt = Date().addingTimeInterval(-20)
         verifyMade = made
+        verifyCanWait = made
         verifying = true
     }
 

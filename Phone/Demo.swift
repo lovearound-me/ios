@@ -185,7 +185,7 @@ struct Demo {
             model.demoSet(signedIn: true, contacts: people)
             model.demoShowNotifyIntro()
         case "verify", "verifyOld":
-            // «Проверь почту»: an email account made just now, and one made before, opened again.
+            // «Проверь почту»: an email account made just now (with «Позже»), and one the server refused.
             model.demoSet(signedIn: true, contacts: people)
             model.demoShowVerify(made: name == "verify")
         case "book", "contact", "add", "choose":

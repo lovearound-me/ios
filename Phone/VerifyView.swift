@@ -1,10 +1,10 @@
 import SwiftUI
 
 /// «Проверь почту»: an account made with an email and a password confirms its
-/// address by the link in Firebase's email. Right after making it, at every
-/// start or sign-in until then, and when the server answers 403
-/// email_not_verified: there is no «Позже», the app waits for it. Coming back
-/// to the app checks by itself (AppModel.becameActive).
+/// address by the link in Firebase's email. Right after making it, with
+/// «Позже»; when the server answers 403 email_not_verified (or with
+/// AppModel.appRequiresVerify), without it: the app waits for the link.
+/// Coming back to the app checks by itself (AppModel.becameActive).
 struct VerifyView: View {
     @EnvironmentObject var model: AppModel
     @State private var checking = false
@@ -89,6 +89,17 @@ struct VerifyView: View {
                     }
                     .accessibilityIdentifier("verifySignOut")
                     Spacer()
+                    if model.verifyCanWait {
+                        Button {
+                            model.laterVerify()
+                        } label: {
+                            Text(tr("Позже"))
+                                .font(.app(15, weight: .semibold))
+                                .foregroundStyle(Theme.link)
+                                .frame(minHeight: 44)
+                        }
+                        .accessibilityIdentifier("verifyLater")
+                    }
                 }
                 .padding(.bottom, 8)
             }
