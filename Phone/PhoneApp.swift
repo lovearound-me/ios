@@ -28,7 +28,9 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            if model.signedIn {
+            if model.signedIn && model.verifying {
+                VerifyView()
+            } else if model.signedIn {
                 MainTabs()
             } else {
                 SignInView()
@@ -40,7 +42,9 @@ struct RootView: View {
             }
             // One at a time: what the app is for, then why it asks about
             // notifications.
-            if model.howItWorks {
+            if model.verifying {
+                // «Проверь почту» first; these come after.
+            } else if model.howItWorks {
                 HowItWorksView(button: tr("Начать")) { model.closeHowItWorks() }
                     .transition(.opacity)
                     .zIndex(1)

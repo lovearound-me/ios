@@ -547,5 +547,17 @@
   "Слишком много попыток, попробуй через минуту": "Too many attempts, try again in a minute",
   "Слишком много попыток, попробуй через несколько минут": "Too many attempts, try again in a few minutes",
   "это устройство": "this device",
-  "Подключи заново по коду": "Connect it again with a code"
+  "Подключи заново по коду": "Connect it again with a code",
+  "Не та почта? Выйти": "Wrong email? Sign out",
+  "Осталось подтвердить почту: нажми ссылку в письме, которое пришло на {email}.": "Just one more step: confirm your email with the link we sent to {email}.",
+  "Отправили ещё раз": "Sent again",
+  "Отправили письмо на {email}. Нажми ссылку в нём, чтобы подтвердить, что почта твоя.": "We sent an email to {email}. Open the link in it to confirm the address is yours.",
+  "Отправить ещё раз": "Send again",
+  "Отправить ещё раз через {time}": "Send again in {time}",
+  "Письма нет? Загляни в «Спам».": "No email? Have a look in Spam.",
+  "Пока не видим подтверждения. Нажми ссылку в письме и попробуй ещё раз.": "Not confirmed yet. Open the link in the email, then try again.",
+  "Проверь почту": "Check your email",
+  "Проверяем…": "Checking…",
+  "Сначала подтверди почту": "Confirm your email first",
+  "Я подтвердил(а)": "I’ve confirmed it"
 }

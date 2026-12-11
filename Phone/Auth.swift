@@ -150,13 +150,17 @@ final class Auth {
     /// Email and password, as on the site: signs in, or makes the account if
     /// the email has none. With email enumeration protection a wrong password
     /// and a missing account look the same, so making it tells them apart.
-    func signIn(email: String, password: String) async throws {
+    /// True when the account was made just now.
+    @discardableResult
+    func signIn(email: String, password: String) async throws -> Bool {
         let body: [String: Any] = ["email": email, "password": password, "returnSecureToken": true]
         do {
             try adopt(try await Self.identity("accounts:signInWithPassword", body))
+            return false
         } catch AuthError.server(let code) where ["INVALID_LOGIN_CREDENTIALS", "EMAIL_NOT_FOUND", "INVALID_PASSWORD"].contains(where: code.hasPrefix) {
             do {
                 try adopt(try await Self.identity("accounts:signUp", body))
+                return true
             } catch AuthError.server(let made) where made.hasPrefix("EMAIL_EXISTS") {
                 // The account is there, so it was the password.
                 throw AuthError.server("INVALID_PASSWORD")
@@ -169,6 +173,33 @@ final class Auth {
         _ = try await Self.identity("accounts:sendOobCode", ["requestType": "PASSWORD_RESET", "email": email])
     }
 
+    // MARK: Confirming the address
+
+    /// The email with the link that confirms the address, in the app's
+    /// language. Firebase refuses more than a few in a row (TOO_MANY_ATTEMPTS_TRY_LATER).
+    func sendVerification() async throws {
+        let id = try await token()
+        _ = try await Self.identity("accounts:sendOobCode", ["requestType": "VERIFY_EMAIL", "idToken": id],
+                                    locale: Strings.lang)
+    }
+
+    /// After the link: true once Firebase says the address is confirmed, with
+    /// a fresh ID token that says so too (the old one keeps email_verified false).
+    func checkVerified() async throws -> Bool {
+        let id = try await token()
+        let json = try await Self.identity("accounts:lookup", ["idToken": id])
+        let user = (json["users"] as? [[String: Any]])?.first
+        guard user?["emailVerified"] as? Bool == true else { return false }
+        _ = try await token(forceRefresh: true)
+        return true
+    }
+
+    /// Whether the last ID token says the address is confirmed; false before the first token.
+    var verified: Bool {
+        guard let idToken else { return false }
+        return Self.claims(idToken)["email_verified"] as? Bool ?? false
+    }
+
     private func adopt(_ json: [String: Any]) throws {
         guard let uid = json["localId"] as? String, !uid.isEmpty,
               let refreshToken = json["refreshToken"] as? String, !refreshToken.isEmpty,
@@ -178,11 +209,13 @@ final class Auth {
         expiresAt = Date().addingTimeInterval(Double(json["expiresIn"] as? String ?? "") ?? 3600)
     }
 
-    private static func identity(_ method: String, _ body: [String: Any]) async throws -> [String: Any] {
+    /// `locale`: the language of the email Firebase sends.
+    private static func identity(_ method: String, _ body: [String: Any], locale: String? = nil) async throws -> [String: Any] {
         var req = URLRequest(url: URL(string: "https://identitytoolkit.googleapis.com/v1/\(method)?key=\(Config.firebaseAPIKey)")!)
         req.httpMethod = "POST"
         req.timeoutInterval = 20
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let locale { req.setValue(locale, forHTTPHeaderField: "X-Firebase-Locale") }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         return try await call(req)
     }

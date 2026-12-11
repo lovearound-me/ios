@@ -12,7 +12,7 @@ struct Demo {
                         "connect", "nearby", "confirmBoard", "wifi", "connected", "toyNotice",
                         "deviceParts", "light", "button", "toy", "devicePhone", "devicePaused", "deviceComputer",
                         "deviceTelegram", "deviceWatch", "deviceUnknown", "deviceOwn", "settings", "settingsAccount", "settingsWho", "notifyLook", "notifyIntro",
-                        "how", "start"]
+                        "how", "start", "verify", "verifyOld"]
 
     /// A made-up name: the Russian one in Russian, the English one elsewhere.
     static func said(_ russian: String, _ english: String) -> String {
@@ -184,6 +184,10 @@ struct Demo {
         case "notifyIntro":
             model.demoSet(signedIn: true, contacts: people)
             model.demoShowNotifyIntro()
+        case "verify", "verifyOld":
+            // «Проверь почту»: an email account made just now, and one made before, opened again.
+            model.demoSet(signedIn: true, contacts: people)
+            model.demoShowVerify(made: name == "verify")
         case "book", "contact", "add", "choose":
             model.demoSet(signedIn: true, contacts: people, tab: .book)
         case "toys", "board", "pair":

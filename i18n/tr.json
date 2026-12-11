@@ -547,5 +547,17 @@
   "Слишком много попыток, попробуй через минуту": "Çok fazla deneme, bir dakika sonra tekrar dene",
   "Слишком много попыток, попробуй через несколько минут": "Çok fazla deneme, birkaç dakika sonra tekrar dene",
   "это устройство": "bu cihaz",
-  "Подключи заново по коду": "Kodla yeniden bağla"
+  "Подключи заново по коду": "Kodla yeniden bağla",
+  "Не та почта? Выйти": "Yanlış e-posta mı? Çıkış yap",
+  "Осталось подтвердить почту: нажми ссылку в письме, которое пришло на {email}.": "Sadece e-postanı onaylamak kaldı: {email} adresine gelen e-postadaki bağlantıyı aç.",
+  "Отправили ещё раз": "Tekrar gönderildi",
+  "Отправили письмо на {email}. Нажми ссылку в нём, чтобы подтвердить, что почта твоя.": "{email} adresine bir e-posta gönderdik. Adresin senin olduğunu onaylamak için içindeki bağlantıyı aç.",
+  "Отправить ещё раз": "Tekrar gönder",
+  "Отправить ещё раз через {time}": "{time} sonra tekrar gönder",
+  "Письма нет? Загляни в «Спам».": "E-posta gelmedi mi? Spam klasörüne de bak.",
+  "Пока не видим подтверждения. Нажми ссылку в письме и попробуй ещё раз.": "Henüz onay görünmüyor. E-postadaki bağlantıyı aç ve tekrar dene.",
+  "Проверь почту": "E-postana bak",
+  "Проверяем…": "Kontrol ediliyor…",
+  "Сначала подтверди почту": "Önce e-postanı onayla",
+  "Я подтвердил(а)": "Onayladım"
 }

@@ -77,6 +77,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var signedIn = false
     @Published private(set) var email: String?
     @Published private(set) var provider: String?
+    /// «Проверь почту» is up: an account with an email and a password whose
+    /// address isn't confirmed (at sign-in, at start, or the server's 403
+    /// email_not_verified). Nothing else goes on until the link is pressed.
+    @Published private(set) var verifying = false
+    /// The account was made just now: the screen says the email went out.
+    @Published private(set) var verifyMade = false
+    /// When the last email with the link went from here: one a minute at most.
+    @Published private(set) var verifySentAt = Date.distantPast
     @Published private(set) var inviteURL: String? { didSet { keepForNextStart() } }
     @Published private(set) var contacts: [Contact] = [] {
         didSet {
@@ -283,6 +291,8 @@ final class AppModel: ObservableObject {
         // For the widgets, from before they were there.
         if demo == nil { WidgetData.myColor = myColor }
         stream.onAuthLost = { [weak self] in self?.signOut() }
+        api.onNotVerified = { [weak self] in self?.requireVerify() }
+        verifySentAt = defaults.object(forKey: "verifySentAt") as? Date ?? .distantPast
         stream.onOnline = { [weak self] up in self?.connectionChanged(up) }
         stream.onDevicesSync = { [weak self] in
             Task { await self?.loadDevices() }
@@ -302,6 +312,8 @@ final class AppModel: ObservableObject {
             if let session = auth.session {
                 signedIn = true
                 email = session.email
+                // Not confirmed at the last look: the screen at once, no book behind it.
+                verifying = defaults.bool(forKey: "verifyNeeded")
                 drawLastSeen()
             }
             toys.start()
@@ -316,6 +328,11 @@ final class AppModel: ObservableObject {
     /// The app came to the front: iOS keeps no socket behind, so connect again.
     func becameActive() {
         guard demo == nil, signedIn else { return }
+        // Back from the email, maybe confirmed: a quiet look, and nothing else till then.
+        if verifying {
+            Task { await checkVerified(quiet: true) }
+            return
+        }
         if let until = pausedUntil, until <= Date() { pausedUntil = nil }
         if receiveHere { stream.start() }
         Task { await reload() }
@@ -342,6 +359,8 @@ final class AppModel: ObservableObject {
             loaded = true
             keepForNextStart()
             provider = auth.provider
+            // An account made before the check, opened in this version for the first time.
+            if provider == "password" && !auth.verified { requireVerify() }
         } catch let error as AuthError where error.endsSession {
             signOut()
         } catch {
@@ -1037,7 +1056,7 @@ final class AppModel: ObservableObject {
     }
 
     private func openAdding(_ invite: String) {
-        guard signedIn else { pendingAdd = invite; return }
+        guard signedIn, !verifying else { pendingAdd = invite; return }
         // One's own Love ID, opened from a chat it was sent to: there is no
         // one to add, say what it is instead.
         if isOwn(invite) {
@@ -1050,7 +1069,7 @@ final class AppModel: ObservableObject {
     }
 
     private func openPairing(_ code: String) {
-        guard signedIn else { pendingPair = code; return }
+        guard signedIn, !verifying else { pendingPair = code; return }
         tab = .toys
         adding = nil
         pairing = Pairing(code: code)
@@ -1125,8 +1144,11 @@ final class AppModel: ObservableObject {
         busy = true
         defer { busy = false }
         do {
-            try await auth.signIn(email: email, password: password)
-            didSignIn()
+            let made = try await auth.signIn(email: email, password: password)
+            // The link to confirm the address; not sent (offline, too many
+            // tries): «Отправить ещё раз» is on the screen that follows.
+            if made { await sendVerification() }
+            didSignIn(made: made)
             return nil
         } catch {
             return error.localizedDescription
@@ -1143,13 +1165,20 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func didSignIn() {
+    private func didSignIn(made: Bool = false) {
         signInProblem = nil
         signedIn = true
         email = auth.session?.email
         provider = auth.provider
         tab = .hearts
         if !defaults.bool(forKey: "howItWorksSeen") { howItWorks = true }
+        if provider == "password" && !auth.verified {
+            // The address first; the book, the socket and an add or a
+            // pairing waiting here come after the link (checkVerified).
+            verifyMade = made
+            requireVerify()
+            return
+        }
         if receiveHere { stream.start() }
         Task { await reload() }
         Task { await refreshPush() }
@@ -1160,6 +1189,63 @@ final class AppModel: ObservableObject {
             pendingPair = nil
             openPairing(code)
         }
+    }
+
+    // MARK: Confirming the address
+
+    /// An email account whose address isn't confirmed, or the server refused
+    /// it so: «Проверь почту», the socket at rest, until the link.
+    private func requireVerify() {
+        guard signedIn, !verifying else { return }
+        stream.stop()
+        verifying = true
+        if demo == nil { defaults.set(true, forKey: "verifyNeeded") }
+        // An account made before there were emails, or one sent long ago: one goes now.
+        if Date().timeIntervalSince(verifySentAt) > 3600 { Task { await sendVerification() } }
+    }
+
+    /// The email with the link; what went wrong, or nil.
+    @discardableResult
+    func sendVerification() async -> String? {
+        verifySentAt = Date()
+        defaults.set(verifySentAt, forKey: "verifySentAt")
+        guard demo == nil else { return nil }
+        do {
+            try await auth.sendVerification()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// «Я подтвердил(а)», or back in the app: looks the account up and takes a
+    /// fresh token. What to tell the person, or nil (confirmed, or `quiet`).
+    @discardableResult
+    func checkVerified(quiet: Bool = false) async -> String? {
+        guard verifying else { return nil }
+        let done: Bool
+        do {
+            done = demo == nil ? try await auth.checkVerified() : false
+        } catch {
+            return quiet ? nil : error.localizedDescription
+        }
+        guard done else {
+            return quiet ? nil : tr("Пока не видим подтверждения. Нажми ссылку в письме и попробуй ещё раз.")
+        }
+        verifying = false
+        verifyMade = false
+        defaults.removeObject(forKey: "verifyNeeded")
+        if receiveHere { stream.start() }
+        Task { await reload() }
+        Task { await refreshPush() }
+        if let invite = pendingAdd {
+            pendingAdd = nil
+            openAdding(invite)
+        } else if let code = pendingPair {
+            pendingPair = nil
+            openPairing(code)
+        }
+        return nil
     }
 
     /// «Выйти»: this iPhone stops taking the account's notifications first,
@@ -1200,6 +1286,9 @@ final class AppModel: ObservableObject {
         signedIn = false
         email = nil
         provider = nil
+        verifying = false
+        verifyMade = false
+        if demo == nil { defaults.removeObject(forKey: "verifyNeeded") }
         inviteURL = nil
         contacts = []
         loaded = false
@@ -1310,6 +1399,14 @@ final class AppModel: ObservableObject {
 
     func demoShowHowItWorks() {
         howItWorks = true
+    }
+
+    /// `made`: the account was made just now; otherwise one made before, opened again.
+    func demoShowVerify(made: Bool) {
+        provider = "password"
+        verifySentAt = Date().addingTimeInterval(-20)
+        verifyMade = made
+        verifying = true
     }
 
     func demoSet(signedIn: Bool, contacts: [Contact], devices: [Device] = [], tab: Tab = .hearts,

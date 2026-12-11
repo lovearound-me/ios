@@ -547,5 +547,17 @@
   "Слишком много попыток, попробуй через минуту": "Za dużo prób, spróbuj za minutę",
   "Слишком много попыток, попробуй через несколько минут": "Za dużo prób, spróbuj za kilka minut",
   "это устройство": "to urządzenie",
-  "Подключи заново по коду": "Połącz je ponownie kodem"
+  "Подключи заново по коду": "Połącz je ponownie kodem",
+  "Не та почта? Выйти": "Zły adres? Wyloguj się",
+  "Осталось подтвердить почту: нажми ссылку в письме, которое пришло на {email}.": "Zostało tylko potwierdzić adres: otwórz link z wiadomości wysłanej na {email}.",
+  "Отправили ещё раз": "Wysłano ponownie",
+  "Отправили письмо на {email}. Нажми ссылку в нём, чтобы подтвердить, что почта твоя.": "Wysłaliśmy e-mail na {email}. Otwórz link z wiadomości, żeby potwierdzić, że to twój adres.",
+  "Отправить ещё раз": "Wyślij ponownie",
+  "Отправить ещё раз через {time}": "Wyślij ponownie za {time}",
+  "Письма нет? Загляни в «Спам».": "Nie ma wiadomości? Zajrzyj do spamu.",
+  "Пока не видим подтверждения. Нажми ссылку в письме и попробуй ещё раз.": "Jeszcze nie widzimy potwierdzenia. Otwórz link z wiadomości i spróbuj ponownie.",
+  "Проверь почту": "Sprawdź skrzynkę",
+  "Проверяем…": "Sprawdzamy…",
+  "Сначала подтверди почту": "Najpierw potwierdź e-mail",
+  "Я подтвердил(а)": "Już potwierdzone"
 }

@@ -547,5 +547,17 @@
   "Слишком много попыток, попробуй через минуту": "Terlalu banyak percobaan, coba lagi dalam satu menit",
   "Слишком много попыток, попробуй через несколько минут": "Terlalu banyak percobaan, coba lagi dalam beberapa menit",
   "это устройство": "perangkat ini",
-  "Подключи заново по коду": "Hubungkan lagi dengan kode"
+  "Подключи заново по коду": "Hubungkan lagi dengan kode",
+  "Не та почта? Выйти": "Email salah? Keluar",
+  "Осталось подтвердить почту: нажми ссылку в письме, которое пришло на {email}.": "Tinggal konfirmasi email: buka tautan di email yang dikirim ke {email}.",
+  "Отправили ещё раз": "Sudah dikirim lagi",
+  "Отправили письмо на {email}. Нажми ссылку в нём, чтобы подтвердить, что почта твоя.": "Kami sudah mengirim email ke {email}. Buka tautan di dalamnya untuk memastikan alamat ini milikmu.",
+  "Отправить ещё раз": "Kirim lagi",
+  "Отправить ещё раз через {time}": "Kirim lagi dalam {time}",
+  "Письма нет? Загляни в «Спам».": "Email belum datang? Coba cek folder spam.",
+  "Пока не видим подтверждения. Нажми ссылку в письме и попробуй ещё раз.": "Belum terkonfirmasi. Buka tautan di email, lalu coba lagi.",
+  "Проверь почту": "Cek emailmu",
+  "Проверяем…": "Memeriksa…",
+  "Сначала подтверди почту": "Konfirmasi email dulu",
+  "Я подтвердил(а)": "Sudah saya konfirmasi"
 }

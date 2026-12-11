@@ -135,6 +135,13 @@ enum APIError: LocalizedError {
     /// first did reach the server, and no answer comes again.
     case done
 
+    /// 403 email_not_verified: the account's address is to be confirmed first
+    /// (AppModel shows «Проверь почту»). Never a 401, which would sign out.
+    var notVerified: Bool {
+        if case .status(403, "email_not_verified") = self { return true }
+        return false
+    }
+
     /// A 13th close person: «Рядом» holds 12.
     var tooManyClose: Bool {
         if case .status(409, "too many close") = self { return true }
@@ -173,6 +180,7 @@ enum APIError: LocalizedError {
         if case .status(409, "too_many_devices") = self { return tr("Устройств уже много, отключи лишние") }
         // A new token for a device paired by code: it has none of its own.
         if case .status(409, "no_token") = self { return tr("Подключи заново по коду") }
+        if notVerified { return tr("Сначала подтверди почту") }
         switch status {
         case 401: return tr("Сервер не принял вход, попробуй чуть позже")
         case 404: return tr("Не нашли")
@@ -187,6 +195,8 @@ enum APIError: LocalizedError {
 @MainActor
 final class API {
     private let auth: Auth
+    /// The server refused the account until its address is confirmed.
+    var onNotVerified: (() -> Void)?
 
     init(auth: Auth) {
         self.auth = auth
@@ -456,7 +466,9 @@ final class API {
                 if let code, known.contains(code) {
                     throw APIError.status(status, code)
                 }
-                throw APIError.status(status, json?["error"] as? String ?? "")
+                let error = APIError.status(status, json?["error"] as? String ?? "")
+                if error.notVerified { onNotVerified?() }
+                throw error
             }
             return data
         }
