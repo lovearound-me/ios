@@ -131,6 +131,9 @@ enum APIError: LocalizedError {
     /// 429: a limit; how many seconds until it lets go, when the server said.
     case limited(Int?)
     case network
+    /// 409 `idempotency_done`: a repeat with the same `Idempotency-Key` whose
+    /// first did reach the server and was done; no answer comes again.
+    case done
 
     /// A 13th close person: «Рядом» holds 12.
     var tooManyClose: Bool {
@@ -170,6 +173,8 @@ enum APIError: LocalizedError {
         if case .status(409, "too_many_devices") = self { return tr("Устройств уже много, отключи лишние") }
         // A new token for a device paired by code: it has none of its own.
         if case .status(409, "no_token") = self { return tr("Подключи заново по коду") }
+        // The first try with this key failed on the server; the next try takes a new key.
+        if case .status(409, "idempotency_failed") = self { return tr("Сервер не ответил, попробуй ещё раз") }
         switch status {
         case 401: return tr("Сервер не принял вход, попробуй чуть позже")
         case 404: return tr("Не нашли")
@@ -199,9 +204,16 @@ final class API {
     }
 
     /// Answers the same whether or not the code belongs to anyone.
+    /// A repeat that finds it already added reads the list and takes it from there.
     func addContact(code: String, label: String, close: Bool, color: Int) async throws -> Contact {
-        try decode(Contact.self, try await request("POST", "v1/contacts", body: ["code": code, "label": label, "close": close, "color": color],
-                                                   key: Self.newKey()))
+        do {
+            return try decode(Contact.self, try await request("POST", "v1/contacts", body: ["code": code, "label": label, "close": close, "color": color],
+                                                              key: Self.newKey()))
+        } catch APIError.done {
+            let added = try await contacts().filter { $0.invite_url?.hasSuffix("/\(code)") ?? false || $0.label == label }
+            guard let contact = added.last else { throw APIError.status(404, "") }
+            return contact
+        }
     }
 
     func updateContact(_ id: String, label: String? = nil, position: Int? = nil, close: Bool? = nil, color: Int? = nil) async throws {
@@ -218,12 +230,19 @@ final class API {
     }
 
     func signal(_ contactID: String) async throws {
-        _ = try await request("POST", "v1/events", body: ["type": "signal", "to": ["contact": contactID]], key: Self.newKey())
+        try await event(["type": "signal", "to": ["contact": contactID]], key: Self.newKey())
     }
 
     /// 202 even with nobody online to take it; 429 if one already went this hour.
     func signalAnyone() async throws {
-        _ = try await request("POST", "v1/events", body: ["type": "signal", "to": ["anyone": true]], key: Self.newKey())
+        try await event(["type": "signal", "to": ["anyone": true]], key: Self.newKey())
+    }
+
+    /// A `POST /v1/events`, once: a repeat that finds it done is done.
+    private func event(_ body: [String: Any], key: String) async throws {
+        do {
+            _ = try await request("POST", "v1/events", body: body, key: key)
+        } catch APIError.done {}
     }
 
     func devices() async throws -> [Device] {
@@ -290,7 +309,7 @@ final class API {
 
     /// A toy's button: the target is a signal's `to`, pasted as it is.
     func signal(to target: Any) async throws {
-        _ = try await request("POST", "v1/events", body: ["type": "signal", "to": target], key: Self.newKey())
+        try await event(["type": "signal", "to": target], key: Self.newKey())
     }
 
     func deleteDevice(_ id: String) async throws {
@@ -367,14 +386,17 @@ final class API {
     private static let samePOSTs = ["v1/pairing/find"]
 
     /// `key`: sent as `Idempotency-Key` with a POST that creates something,
-    /// so the server answers a repeat (ours below, or a caller's) with what
-    /// it answered the first time instead of making a second one.
+    /// so the server does it once: a repeat (ours below, or a caller's) of a
+    /// new device gets that device with a new token, any other 409
+    /// `idempotency_done` (`APIError.done`), and one that came while the
+    /// first still runs waits for it here.
     private func request(_ method: String, _ path: String, body: [String: Any]? = nil, key: String? = nil) async throws -> Data {
         // A POST that creates is repeated only with its key: without one, a
         // request that did reach the server would make a second thing.
         let repeatable = method != "POST" || key != nil || Self.samePOSTs.contains(path)
         var refreshed = false
         var retried = false
+        var waited = 0
         while true {
             var req = URLRequest(url: Config.apiBase.appendingPathComponent(path))
             req.httpMethod = method
@@ -413,6 +435,17 @@ final class API {
             }
             guard (200..<300).contains(status) else {
                 let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                let code = json?["code"] as? String
+                // Our repeat came while the first with this key still runs on
+                // the server: wait as it says and ask again, a few times.
+                if status == 409, code == "idempotency_in_flight", waited < 3 {
+                    waited += 1
+                    let header = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) }
+                    let seconds = min(max((json?["retry_after"] as? NSNumber)?.intValue ?? header ?? 1, 1), 5)
+                    try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
+                    continue
+                }
+                if status == 409, code == "idempotency_done" { throw APIError.done }
                 if status == 429 {
                     // The body first: the header is the same, and older servers sent only it.
                     let header = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) }
@@ -421,8 +454,8 @@ final class API {
                 // `error` is for people and may change; the texts matched in
                 // APIError are the old ones, kept. `code` is for programs.
                 let known = ["offline", "no_about", "phone_link", "server_link", "too_many", "bad_value", "no_send",
-                             "too_many_devices", "no_token"]
-                if let code = json?["code"] as? String, known.contains(code) {
+                             "too_many_devices", "no_token", "idempotency_failed", "idempotency_in_flight"]
+                if let code, known.contains(code) {
                     throw APIError.status(status, code)
                 }
                 throw APIError.status(status, json?["error"] as? String ?? "")
