@@ -131,8 +131,8 @@ enum APIError: LocalizedError {
     /// 429: a limit; how many seconds until it lets go, when the server said.
     case limited(Int?)
     case network
-    /// 409 `idempotency_done`: a repeat with the same `Idempotency-Key` whose
-    /// first did reach the server and was done; no answer comes again.
+    /// 409 `idempotency_repeat`: a repeat with the same `Idempotency-Key`; the
+    /// first did reach the server, and no answer comes again.
     case done
 
     /// A 13th close person: «Рядом» holds 12.
@@ -173,8 +173,6 @@ enum APIError: LocalizedError {
         if case .status(409, "too_many_devices") = self { return tr("Устройств уже много, отключи лишние") }
         // A new token for a device paired by code: it has none of its own.
         if case .status(409, "no_token") = self { return tr("Подключи заново по коду") }
-        // The first try with this key failed on the server; the next try takes a new key.
-        if case .status(409, "idempotency_failed") = self { return tr("Сервер не ответил, попробуй ещё раз") }
         switch status {
         case 401: return tr("Сервер не принял вход, попробуй чуть позже")
         case 404: return tr("Не нашли")
@@ -388,7 +386,7 @@ final class API {
     /// `key`: sent as `Idempotency-Key` with a POST that creates something,
     /// so the server does it once: a repeat (ours below, or a caller's) of a
     /// new device gets that device with a new token, any other 409
-    /// `idempotency_done` (`APIError.done`), and one that came while the
+    /// `idempotency_repeat` (`APIError.done`), and one that came while the
     /// first still runs waits for it here.
     private func request(_ method: String, _ path: String, body: [String: Any]? = nil, key: String? = nil) async throws -> Data {
         // A POST that creates is repeated only with its key: without one, a
@@ -445,7 +443,7 @@ final class API {
                     try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
                     continue
                 }
-                if status == 409, code == "idempotency_done" { throw APIError.done }
+                if status == 409, code == "idempotency_repeat" { throw APIError.done }
                 if status == 429 {
                     // The body first: the header is the same, and older servers sent only it.
                     let header = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) }
@@ -454,7 +452,7 @@ final class API {
                 // `error` is for people and may change; the texts matched in
                 // APIError are the old ones, kept. `code` is for programs.
                 let known = ["offline", "no_about", "phone_link", "server_link", "too_many", "bad_value", "no_send",
-                             "too_many_devices", "no_token", "idempotency_failed", "idempotency_in_flight"]
+                             "too_many_devices", "no_token", "idempotency_in_flight"]
                 if let code, known.contains(code) {
                     throw APIError.status(status, code)
                 }
