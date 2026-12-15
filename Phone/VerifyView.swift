@@ -88,8 +88,9 @@ struct VerifyView: View {
                             .frame(minHeight: 44)
                     }
                     .accessibilityIdentifier("verifySignOut")
-                    Spacer()
+                    // Alone, without «Позже», the way out is in the middle like the rest.
                     if model.verifyCanWait {
+                        Spacer()
                         Button {
                             model.laterVerify()
                         } label: {
