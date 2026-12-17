@@ -13,6 +13,9 @@ struct LoveAroundApp: App {
                     DemoPageView(page: page)
                 } else {
                     RootView()
+                        .overlay(alignment: .bottom) {
+                            if model.demo != nil, AnyoneDemoServer.isOn { AnyoneDemoButtons(model: model) }
+                        }
                 }
             }
             .environmentObject(model)

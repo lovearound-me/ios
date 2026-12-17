@@ -32,6 +32,78 @@ final class PhoneDemoUITests: XCTestCase {
         XCTAssertFalse(star.isEnabled)
     }
 
+    /// «Улетело» only with the server's 202; the socket's `limits` dims and
+    /// frees the circle by itself, and changes nothing about the answer.
+    func testAnyoneWaitsForTheServer() {
+        let app = XCUIApplication.russian(demo: "home", environment: ["LA_ANYONE": "1"])
+        let star = app.element("anyone"), went = app.element("went")
+        XCTAssertTrue(star.waitForExistence(timeout: 10))
+        // Sent from another device, then the server takes it back.
+        app.server("limits 1800")
+        star.expect("через 30 мин", enabled: false)
+        app.server("limits 0")
+        star.expect("", enabled: true)
+
+        star.tap()
+        star.expect("", enabled: false)
+        star.tap()
+        XCTAssertEqual(app.element("requests").label, "1")
+        // The hour may come before the answer: not shown before «улетело».
+        app.server("limits 3600")
+        star.expect("", enabled: false)
+        XCTAssertEqual(went.label, "went: ")
+        app.server("202")
+        star.expect("через 60 мин", enabled: false)
+        XCTAssertEqual(went.label, "went: Кому-нибудь на свете — улетело ✨")
+        XCTAssertFalse(app.element("toast").exists)
+        // This socket was opened before the send: its 0 may be older.
+        app.server("limits 0")
+        star.expect("через 60 мин", enabled: false)
+    }
+
+    func testAnyoneLostAndRefused() {
+        let app = XCUIApplication.russian(demo: "home", environment: ["LA_ANYONE": "1"])
+        let star = app.element("anyone"), went = app.element("went"), toast = app.element("toast")
+        XCTAssertTrue(star.waitForExistence(timeout: 10))
+        star.tap()
+        app.server("lost")
+        XCTAssertTrue(toast.waitForExistence(timeout: 3))
+        XCTAssertEqual(toast.label, "Не улетело, проверь интернет")
+        star.expect("", enabled: true)
+        // The answer was lost, but the socket told of the hour.
+        star.tap()
+        app.server("limits 3600")
+        app.server("lost")
+        star.expect("через 60 мин", enabled: false)
+        app.server("limits 0")
+        star.expect("", enabled: true)
+
+        XCTAssertTrue(toast.waitForNonExistence(timeout: 6))
+        star.tap()
+        app.server("429")
+        XCTAssertTrue(toast.waitForExistence(timeout: 3))
+        XCTAssertEqual(toast.label, "Кому-нибудь на свете уже улетело в этот час.")
+        star.expect("через 25 мин", enabled: false)
+        XCTAssertEqual(went.label, "went: ")
+    }
+
+    /// With nothing else going on, and at once on coming back to the app.
+    func testAnyoneCountsDownByItself() {
+        let app = XCUIApplication.russian(demo: "home", environment: ["LA_ANYONE": "1"])
+        let star = app.element("anyone")
+        XCTAssertTrue(star.waitForExistence(timeout: 10))
+        app.server("limits 65")
+        star.expect("через 2 мин", enabled: false)
+        star.expect("через 1 мин", enabled: false, timeout: 40)
+
+        app.server("limits 8")
+        star.expect("через 1 мин", enabled: false)
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 8)
+        app.activate()
+        star.expect("", enabled: true)
+    }
+
     /// «Мой Love ID» under «Вся книга»: one's own link without going to Settings.
     func testOwnLoveIDOnHome() {
         let app = XCUIApplication.russian(demo: "home")
@@ -668,6 +740,11 @@ extension XCUIApplication {
         return app
     }
 
+    /// What the made-up server says next (`LA_ANYONE`, Phone/Demo.swift).
+    func server(_ words: String) {
+        element("server \(words)").tap()
+    }
+
     func element(_ id: String) -> XCUIElement {
         descendants(matching: .any).matching(identifier: id).firstMatch
     }
@@ -752,5 +829,17 @@ extension XCUIElement {
             typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
         }
         typeText(text)
+    }
+}
+
+extension XCUIElement {
+    /// «Кому-нибудь»: what its line says, and whether it can be tapped.
+    func expect(_ value: String, enabled: Bool, timeout: TimeInterval = 8, line: UInt = #line) {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end, (self.value as? String ?? "") != value || isEnabled != enabled {
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        XCTAssertEqual(self.value as? String ?? "", value, line: line)
+        XCTAssertEqual(isEnabled, enabled, line: line)
     }
 }

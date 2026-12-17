@@ -15,6 +15,11 @@ final class Stream {
     var onSync: () -> Void = {}
     /// A device's values, what it applied, its battery or its parts changed.
     var onDevicesSync: () -> Void = {}
+    /// `limits`: seconds until the account may send to anyone again (0: now),
+    /// and when the socket that says so was opened (`AnyoneWait.now`). After
+    /// "ready" and after every signal to anyone, from any device; an older
+    /// server never says it.
+    var onLimits: (_ anyoneIn: Int, _ openedAt: TimeInterval) -> Void = { _, _ in }
     /// True once the server said "ready" on the current socket, false when it is gone.
     var onOnline: (Bool) -> Void = { _ in }
 
@@ -102,9 +107,10 @@ final class Stream {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             req.setValue(Config.client, forHTTPHeaderField: "X-Client")
             let socket = URLSession.shared.webSocketTask(with: req)
+            let openedAt = AnyoneWait.now()
             task = socket
             socket.resume()
-            receive(socket, gen)
+            receive(socket, gen, openedAt)
             pingsSent = 0
             pongsSeen = 0
             pingTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
@@ -146,7 +152,7 @@ final class Stream {
         }
     }
 
-    private func receive(_ socket: URLSessionWebSocketTask, _ gen: Int) {
+    private func receive(_ socket: URLSessionWebSocketTask, _ gen: Int, _ openedAt: TimeInterval) {
         socket.receive { [weak self] result in
             Task { @MainActor in
                 guard let self, gen == self.generation else { return }
@@ -158,15 +164,16 @@ final class Stream {
                     self.scheduleReconnect(gen)
                 case .success(let message):
                     if case .string(let text) = message {
-                        self.handle(text)
+                        self.handle(text, openedAt: openedAt)
                     }
-                    self.receive(socket, gen)
+                    self.receive(socket, gen, openedAt)
                 }
             }
         }
     }
 
-    private func handle(_ text: String) {
+    /// A demo says its messages here too (Phone/Demo.swift).
+    func handle(_ text: String, openedAt: TimeInterval) {
         guard let msg = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return }
         switch msg["type"] as? String {
         case "ready":
@@ -179,6 +186,8 @@ final class Stream {
             } else {
                 onSync()
             }
+        case "limits":
+            if let seconds = AnyoneWait.seconds(in: text) { onLimits(seconds, openedAt) }
         case "event":
             // Unknown types and versions are ignored, so old apps survive new events.
             guard let event = msg["event"] as? [String: Any],

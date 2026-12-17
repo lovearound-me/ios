@@ -19,7 +19,7 @@ jobs:
     # watch simulator was too slow for the tests and links never reached the
     # iPhone app; GitHub's xcode-27 preview image crashed the test runner.
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
@@ -69,6 +69,7 @@ jobs:
           udid=$(scripts/simulator.py iOS)
           xcodebuild test -project LoveAround.xcodeproj -scheme LoveAround \
             -destination "id=$udid" -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            -only-testing:LoveAroundUITests/AnyoneWaitTests \
             -only-testing:LoveAroundUITests/PhoneDemoUITests -resultBundlePath build/phone-ui-tests.xcresult -quiet
 
       - name: Screenshots

@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 /// Screens for screenshots and UI tests: `--demo <name>` fills the app with
 /// made-up people and never touches the network. scripts/screenshots.sh
@@ -6,7 +6,7 @@ import Foundation
 struct Demo {
     let name: String
 
-    static let names = ["signin", "home", "sent", "anyone", "empty", "signal", "paused", "offHere", "notifyOff", "hints",
+    static let names = ["signin", "home", "sent", "anyone", "anyoneSending", "anyoneWait", "empty", "signal", "paused", "offHere", "notifyOff", "hints",
                         "book", "contact", "add", "choose", "toys", "board", "pair", "device", "deviceWho",
                         "deviceDoes", "deviceBoard",
                         "connect", "nearby", "confirmBoard", "wifi", "connected", "toyNotice",
@@ -147,6 +147,18 @@ struct Demo {
                 try? await Task.sleep(nanoseconds: 1_600_000_000)
                 model.sendToAnyone()
             }
+        case "anyoneSending":
+            // On its way, with no answer.
+            model.demoSet(signedIn: true, contacts: people)
+            model.signalAnyone = AnyoneDemoServer(model).signal
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                model.sendToAnyone()
+            }
+        case "anyoneWait":
+            // Sent from another device a minute ago.
+            model.demoSet(signedIn: true, contacts: people)
+            AnyoneDemoServer(model).limits(3540)
         case "empty":
             model.demoSet(signedIn: true, contacts: [])
         case "start":
@@ -226,5 +238,85 @@ struct Demo {
         default:
             model.demoSet(signedIn: true, contacts: people)
         }
+    }
+}
+
+/// The server's side of «Кому-нибудь» for a UI test (`LA_ANYONE=1`): it
+/// answers and says `limits` when the test taps its buttons, so that they
+/// come in the order the test wants.
+@MainActor
+final class AnyoneDemoServer: ObservableObject {
+    /// Requests that came, ever.
+    @Published private(set) var requests = 0
+    private unowned let model: AppModel
+    /// The app's socket was opened before any send.
+    private let openedAt = AnyoneWait.now()
+    private var answer: CheckedContinuation<Void, Error>?
+
+    init(_ model: AppModel) {
+        self.model = model
+    }
+
+    static var isOn: Bool { ProcessInfo.processInfo.environment["LA_ANYONE"] == "1" }
+
+    func signal() async throws {
+        requests += 1
+        try await withCheckedThrowingContinuation { answer = $0 }
+    }
+
+    func limits(_ seconds: Int) {
+        model.stream.handle("{\"type\":\"limits\",\"anyone_in\":\(seconds)}", openedAt: openedAt)
+    }
+
+    func reply(_ result: Result<Void, Error>) {
+        answer?.resume(with: result)
+        answer = nil
+    }
+}
+
+/// Its buttons over the app, above the tab bar: at the top the simulator's
+/// own notifications would take their taps. Under them, how many requests
+/// came and what the last glow said, which a slow test would miss on screen.
+struct AnyoneDemoButtons: View {
+    @StateObject private var server: AnyoneDemoServer
+    @ObservedObject private var model: AppModel
+    @State private var went = ""
+
+    init(model: AppModel) {
+        self.model = model
+        _server = StateObject(wrappedValue: AnyoneDemoServer(model))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                say("202") { server.reply(.success(())) }
+                say("429") { server.reply(.failure(APIError.limited(25 * 60))) }
+                say("lost") { server.reply(.failure(APIError.network)) }
+                ForEach([0, 8, 65, 1800, 3600], id: \.self) { seconds in
+                    say("limits \(seconds)", "\(seconds)s") { server.limits(seconds) }
+                }
+            }
+            HStack {
+                Text(String(server.requests)).accessibilityIdentifier("requests")
+                Text("went: \(went)").accessibilityIdentifier("went")
+            }
+        }
+        .font(.system(size: 11))
+        .padding(.bottom, 90)
+        .onAppear { model.signalAnyone = server.signal }
+        .onChange(of: model.outgoing) { _, out in
+            if let out { went = out.text }
+        }
+    }
+
+    private func say(_ what: String, _ title: String? = nil, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            // All of it takes a tap, not the small letters alone.
+            Text(title ?? what)
+                .frame(minWidth: 38, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("server \(what)")
     }
 }

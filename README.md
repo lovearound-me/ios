@@ -35,7 +35,10 @@ iPhone's receiving off.
   ours that says what they are for; «Не сейчас» leaves it to Settings.
 - **«Сердечки»** (variant Б of the mockups): a big heart for «Кому-нибудь на
   свете» (once an hour), the close people in circles three to a row, then
-  «Вся книга». A tap sends.
+  «Вся книга». A tap sends. «Кому-нибудь» says «улетело» only once the
+  server took it, and its hour (`Phone/AnyoneWait.swift`) also follows the
+  socket's `limits`: one sent from another device dims the circle here at
+  once.
 - **Widgets** (`Widgets/`, target LoveAroundWidgets): on the home screen
   «Один человек» (small, the person picked in the widget's settings) and
   «Близкие» (medium: four in a row, «›» for the next four close people;
@@ -161,6 +164,7 @@ On a Mac with Xcode 16+:
 GitHub Actions (`.github/workflows/build.yml`) builds both apps for the
 simulator on every push, runs the UI tests on made-up data and takes a
 screenshot of every screen in Russian and English (artifact `screenshots`).
+`AnyoneWaitTests` there checks the rules of «Кому-нибудь»'s hour without the app.
 Locally, the iPhone app (the scheme `LoveAround` builds the watch app inside
 it; `LoveAroundWatch` builds the watch app alone):
 
@@ -184,7 +188,7 @@ the watch in by code, sends one heart and signs out.
       -only-testing:LoveAroundWatchUITests/DemoUITests
 
 `--demo <name>` draws one screen from made-up data, without signing in. On
-the iPhone: `signin notifyIntro home sent anyone empty signal paused book
+the iPhone: `signin notifyIntro home sent anyone anyoneSending anyoneWait empty signal paused book
 contact add toys board pair settings`; on the watch: `signin exists code
 expired computer connected hive circles named list peek sent anyone empty signal notification
 settings layout glow delete`.

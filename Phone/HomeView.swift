@@ -136,29 +136,39 @@ struct HomeView: View {
 }
 
 /// «Кому-нибудь на свете»: a signal to one random person, once an hour. A
-/// star among the people; dimmed, with the minutes left, while it waits.
+/// star among the people. Its ring runs round while a heart is on its way,
+/// it fills once the server took it, and is dimmed, with the minutes left,
+/// while it waits.
 struct AnyoneCircle: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.scenePhase) private var phase
     var size: CGFloat = 76
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            let wait = model.anyoneWait(at: context.date)
+        // Read, so that coming back to the app draws the circle anew: behind,
+        // the timeline sleeps, and its next look may be half a minute away.
+        let _ = phase
+        TimelineView(.periodic(from: .now, by: 30)) { _ in
+            let wait = model.anyoneWait.minutes()
             let sent = model.justSent == AppModel.anyoneID
+            // `limits` may bring the wait before the answer: shown with it, not before.
+            let sending = model.sendingAnyone
+            let left = sending ? nil : wait.map { tr("через {n} мин", ["n": String($0)]) }
             Button(action: model.sendToAnyone) {
                 VStack(spacing: 7) {
                     ZStack {
                         Circle()
                             .fill(sent ? Theme.star : Theme.star.opacity(0.18))
                         Circle()
-                            .strokeBorder(Theme.star, lineWidth: 3)
+                            .strokeBorder(Theme.star.opacity(sending ? 0.25 : 1), lineWidth: 3)
+                        if sending { SendingRing() }
                         Image(systemName: "sparkles")
                             .font(.system(size: size * 0.4, weight: .semibold))
                             .foregroundStyle(sent ? Color.white : Theme.star)
                             .symbolEffect(.bounce, value: sent)
                     }
                     .frame(width: size, height: size)
-                    .opacity(wait != nil && !sent ? 0.5 : 1)
+                    .opacity(left != nil && !sent ? 0.5 : 1)
                     .animation(.spring(duration: 0.3), value: sent)
                     VStack(spacing: 1) {
                         Text(tr("Кому-нибудь"))
@@ -170,19 +180,35 @@ struct AnyoneCircle: View {
                         // The line is always there, empty while the star is
                         // ready: a cell that grows after a send leaves the
                         // grid's last row over the hint below it.
-                        Text(wait.map { tr("через {n} мин", ["n": String($0)]) } ?? " ")
+                        Text(left ?? " ")
                             .font(.app(12))
                             .foregroundStyle(Theme.muted)
                     }
                 }
             }
             .buttonStyle(PressScale())
-            .disabled(wait != nil)
+            .disabled(wait != nil || sending)
             // On the button itself: a new element in its place would read as
             // enabled while it waits.
             .accessibilityLabel(tr("Кому-нибудь на свете"))
-            .accessibilityValue(wait.map { tr("через {n} мин", ["n": String($0)]) } ?? "")
+            .accessibilityValue(left ?? "")
             .accessibilityIdentifier("anyone")
+        }
+    }
+}
+
+/// A heart to anyone is on its way: a short arc runs round the ring. Turned
+/// by the clock and not by an endless animation, whose end the UI tests
+/// would wait for.
+private struct SendingRing: View {
+    var body: some View {
+        TimelineView(.animation) { context in
+            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.1) / 1.1
+            Circle()
+                .inset(by: 1.5)
+                .trim(from: 0, to: 0.28)
+                .stroke(Theme.star, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .rotationEffect(.degrees(turn * 360 - 90))
         }
     }
 }

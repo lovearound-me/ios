@@ -188,7 +188,13 @@ final class AppModel: ObservableObject {
             syncPush()
         }
     }
-    @Published private(set) var anyoneSentAt: Date? { didSet { defaults.set(anyoneSentAt, forKey: "anyoneSentAt") } }
+    /// The hour between signals to anyone.
+    @Published private(set) var anyoneWait: AnyoneWait
+    /// One to anyone is on its way: no answer from the server yet.
+    @Published private(set) var sendingAnyone = false
+    /// The request of «Кому-нибудь»; a demo answers it itself.
+    var signalAnyone: @MainActor () async throws -> Void
+    private var anyoneSend: Task<Void, Never>?
     @Published private(set) var pausedUntil: Date? {
         didSet {
             defaults.set(pausedUntil, forKey: "pausedUntil")
@@ -283,7 +289,12 @@ final class AppModel: ObservableObject {
         myColor = defaults.object(forKey: "myColor") as? Int ?? 1
         receiveHere = defaults.object(forKey: "receiveHere") as? Bool ?? true
         acceptAnyone = defaults.object(forKey: "acceptAnyone") as? Bool ?? false
-        anyoneSentAt = defaults.object(forKey: "anyoneSentAt") as? Date
+        anyoneWait = AnyoneWait(defaults: defaults)
+        if demo == nil {
+            signalAnyone = { [api] in try await api.signalAnyone() }
+        } else {
+            signalAnyone = {}
+        }
         pausedUntil = defaults.object(forKey: "pausedUntil") as? Date
         quietHours = (defaults.data(forKey: "quietHours")).flatMap { try? JSONDecoder().decode(QuietHours.self, from: $0) }
         notifyLook = NotifyLook.current
@@ -295,6 +306,7 @@ final class AppModel: ObservableObject {
 
         stream.anyone = acceptAnyone
         stream.onSignal = { [weak self] in self?.receive() }
+        stream.onLimits = { [weak self] seconds, openedAt in self?.anyoneWait.told(seconds, openedAt: openedAt) }
         // For the widgets, from before they were there.
         if demo == nil { WidgetData.myColor = myColor }
         stream.onAuthLost = { [weak self] in self?.signOut() }
@@ -401,19 +413,45 @@ final class AppModel: ObservableObject {
 
     /// One random person who takes them, once an hour. The server spends the
     /// hour on the try even with nobody online, so «улетело» is all the
-    /// sender ever learns.
+    /// sender ever learns, and only once the server took it: another device
+    /// may have spent the hour. Until then the circle shows it is on its way.
     func sendToAnyone() {
-        guard anyoneWait() == nil else { return }
-        anyoneSentAt = Date()
-        sent(Self.anyoneID, Theme.star, tr("Кому-нибудь на свете — улетело ✨")) { api in
-            try await api.signalAnyone()
+        guard !sendingAnyone, anyoneWait.minutes() == nil else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        sendingAnyone = true
+        let startedAt = AnyoneWait.now()
+        anyoneSend = Task {
+            // What `limits` says meanwhile goes into anyoneWait by itself; a
+            // failure leaves that as it is. Cancelled: signed out, so the
+            // answer is nobody's.
+            do {
+                try await signalAnyone()
+                guard !Task.isCancelled else { return }
+                sendingAnyone = false
+                anyoneWait.accepted(startedAt: startedAt)
+                justSent = Self.anyoneID
+                glow(Outgoing(color: Theme.star, stars: true, seed: Int.random(in: 0..<1000),
+                              text: tr("Кому-нибудь на свете — улетело ✨")))
+            } catch {
+                guard !Task.isCancelled else { return }
+                sendingAnyone = false
+                if let error = error as? AuthError, error.endsSession {
+                    signOut()
+                } else if case APIError.limited(let seconds) = error {
+                    // Sent from another device this hour: the server says how long is left.
+                    anyoneWait.refused(seconds)
+                    show(tr("Кому-нибудь на свете уже улетело в этот час."))
+                } else {
+                    failedToSend()
+                }
+            }
         }
     }
 
     private func sent(_ id: String, _ color: Color, _ text: String, _ call: @escaping (API) async throws -> Void) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         justSent = id
-        glow(Outgoing(color: color, stars: id == Self.anyoneID, seed: Int.random(in: 0..<1000), text: text))
+        glow(Outgoing(color: color, stars: false, seed: Int.random(in: 0..<1000), text: text))
         guard demo == nil else { return }
         Task {
             do {
@@ -421,26 +459,16 @@ final class AppModel: ObservableObject {
             } catch let error as AuthError where error.endsSession {
                 justSent = nil
                 signOut()
-            } catch APIError.limited(let seconds) where id == Self.anyoneID {
-                // Sent from another device this hour: the server says how
-                // long is left; not said, about an hour from now.
-                justSent = nil
-                if let seconds { anyoneSentAt = Date().addingTimeInterval(-Double(3600 - min(seconds, 3600))) }
-                show(tr("Кому-нибудь на свете уже улетело в этот час."))
             } catch {
                 justSent = nil
-                if id == Self.anyoneID { anyoneSentAt = nil }
-                UINotificationFeedbackGenerator().notificationOccurred(.error)
-                show(tr("Не улетело, проверь интернет"), failed: true)
+                failedToSend()
             }
         }
     }
 
-    /// Whole minutes until the next signal to anyone, or nil if it can go now.
-    func anyoneWait(at now: Date = Date()) -> Int? {
-        guard let anyoneSentAt else { return nil }
-        let left = anyoneSentAt.addingTimeInterval(3600).timeIntervalSince(now)
-        return left > 0 ? Int((left / 60).rounded(.up)) : nil
+    private func failedToSend() {
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+        show(tr("Не улетело, проверь интернет"), failed: true)
     }
 
     /// The glow and the emoji for a signal that went; a new one starts over.
@@ -1347,7 +1375,9 @@ final class AppModel: ObservableObject {
         // Not carried over to whoever signs in here next.
         lastSent = [:]
         pausedUntil = nil
-        anyoneSentAt = nil
+        anyoneSend?.cancel()
+        sendingAnyone = false
+        anyoneWait.clear()
     }
 
     /// `appleCode`: from «Войти через Apple» asked once more just now, for an
@@ -1443,7 +1473,7 @@ final class AppModel: ObservableObject {
     }
 
     func demoSet(signedIn: Bool, contacts: [Contact], devices: [Device] = [], tab: Tab = .hearts,
-                 justSent: String? = nil, outgoing: Outgoing? = nil, anyoneSentAt: Date? = nil, pausedUntil: Date? = nil,
+                 justSent: String? = nil, outgoing: Outgoing? = nil, pausedUntil: Date? = nil,
                  receiveHere: Bool = true, quietHours: QuietHours? = nil,
                  starting: Bool = false, sharedLoveID: Bool = false, notificationsOff: Bool = false,
                  bluetoothOff: Bool = false) {
@@ -1461,7 +1491,7 @@ final class AppModel: ObservableObject {
         self.justSent = justSent
         self.outgoing = outgoing
         toast = nil
-        self.anyoneSentAt = anyoneSentAt
+        anyoneWait.clear()
         self.receiveHere = receiveHere
         self.pausedUntil = pausedUntil
         self.quietHours = quietHours

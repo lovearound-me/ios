@@ -291,12 +291,15 @@ targets:
         TEST_TARGET_NAME: LoveAroundWatch
 
   # The iPhone app in a simulator: PhoneDemoUITests on made-up data (CI),
-  # PhoneLiveUITests against the server (on a Mac, see the file).
+  # PhoneLiveUITests against the server (on a Mac, see the file);
+  # AnyoneWaitTests is plain logic (CI).
   LoveAroundUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
       - path: PhoneUITests
+      # AnyoneWaitTests checks it on its own, without the app.
+      - path: Phone/AnyoneWait.swift
     dependencies:
       - target: LoveAround
     settings:
