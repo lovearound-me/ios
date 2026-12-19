@@ -6,7 +6,7 @@ import SwiftUI
 struct Demo {
     let name: String
 
-    static let names = ["signin", "home", "sent", "anyone", "anyoneSending", "anyoneWait", "empty", "signal", "paused", "offHere", "notifyOff", "hints",
+    static let names = ["signin", "home", "sent", "anyone", "anyoneSending", "anyoneWait", "empty", "signal", "paused", "offHere", "notifyOff", "hints", "hintsHidden",
                         "book", "contact", "add", "choose", "toys", "board", "pair", "device", "deviceWho",
                         "deviceDoes", "deviceBoard",
                         "connect", "nearby", "confirmBoard", "wifi", "connected", "toyNotice",
@@ -173,7 +173,7 @@ struct Demo {
             model.demoSet(signedIn: true, contacts: people, receiveHere: false)
         case "notifyOff":
             model.demoSet(signedIn: true, contacts: people, notificationsOff: true)
-        case "hints":
+        case "hints", "hintsHidden":
             // Every hint at once but the notifications': quiet hours now, Bluetooth, a lamp gone quiet, Telegram blocked.
             let hhmm = DateFormatter()
             hhmm.dateFormat = "HH:mm"
@@ -187,6 +187,8 @@ struct Demo {
                 return gone
             }
             model.demoSet(signedIn: true, contacts: people, devices: lost, quietHours: quiet, bluetoothOff: true)
+            // The lamp's put away with its cross; the others stay.
+            if name == "hintsHidden" { model.hideLost(model.lostToShow) }
         case "signal":
             model.demoSet(signedIn: true, contacts: people)
             Task { @MainActor in

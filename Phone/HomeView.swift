@@ -85,13 +85,16 @@ struct HomeView: View {
         if model.receiveHere, !toys.isEmpty {
             BluetoothBanner(toys: model.toys, names: toys.map(\.name), demoOff: model.demoBluetoothOff)
         }
-        let lost = Hints.lost(model.devices)
-        if lost.count == 1, let seen = Kinds.date(lost[0].last_seen_at) {
-            Banner(text: tr("Нет связи с «{name}»: последний раз {ago}.", ["name": lost[0].name, "ago": Kinds.ago(seen)]),
-                   action: tr("Открыть"), symbol: "wifi.slash") { model.openDevice(lost[0].id) }
-        } else if lost.count > 1 {
-            Banner(text: tr("Нет связи с устройствами: {names}.", ["names": lost.map(\.name).joined(separator: ", ")]),
-                   action: tr("Открыть"), symbol: "wifi.slash") { model.tab = .toys }
+        let lost = model.lostToShow
+        if !lost.isEmpty {
+            HidableBanner(text: lostText(lost), action: tr("Открыть"), symbol: "wifi.slash") {
+                if lost.count == 1 { model.openDevice(lost[0].id) } else { model.tab = .toys }
+            } hide: {
+                withAnimation(.easeInOut(duration: 0.25)) { model.hideLost(lost) }
+            }
+            // By who is in it: the next one doesn't start where this one was swiped to.
+            .id(lost.map { "\($0.id) \($0.last_seen_at ?? "")" })
+            .transition(.opacity)
         }
         if let telegram = Hints.blockedTelegram(model.devices) {
             Banner(text: tr("Telegram не получает сердечки: бот заблокирован."),
@@ -101,6 +104,13 @@ struct HomeView: View {
             Banner(text: tr("Нет связи с сервером, сигналы сейчас не приходят. Переподключаемся…"),
                    action: nil, symbol: "wifi.slash") {}
         }
+    }
+
+    private func lostText(_ lost: [Device]) -> String {
+        if lost.count == 1, let seen = Kinds.date(lost[0].last_seen_at) {
+            return tr("Нет связи с «{name}»: последний раз {ago}.", ["name": lost[0].name, "ago": Kinds.ago(seen)])
+        }
+        return tr("Нет связи с устройствами: {names}.", ["names": lost.map(\.name).joined(separator: ", ")])
     }
 
     private var circles: some View {
@@ -449,5 +459,97 @@ struct Banner: View {
         }
         .padding(14)
         .background(Theme.well, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+/// A banner that can be put away, with its cross or a swipe to either side.
+/// The action is under the text: next to the cross it would leave the text
+/// half the width.
+struct HidableBanner: View {
+    let text: String
+    let action: String
+    let symbol: String
+    let perform: () -> Void
+    let hide: () -> Void
+
+    private struct Drag {
+        /// Settled by the first movement: up or down is the page's scrolling.
+        var sideways: Bool?
+        var x: CGFloat = 0
+    }
+    /// Goes back by itself when the finger is up, and when scrolling takes it over.
+    @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.3))) private var drag = Drag()
+    /// Swiped out of the screen.
+    @State private var away: CGFloat = 0
+    /// A swipe that began on a button must not press it when the finger
+    /// comes up.
+    @State private var swiping = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: symbol)
+                    .foregroundStyle(Theme.muted)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(text)
+                        .font(.app(14))
+                        .foregroundStyle(Theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button { if !swiping { perform() } } label: {
+                        Text(action)
+                            .font(.app(14, weight: .semibold))
+                            .padding(.top, 8)
+                            .padding(.bottom, 14)
+                            .padding(.trailing, 14)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("openLost")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.top, 14)
+            .padding(.leading, 14)
+            Button { if !swiping { hide() } } label: {
+                Image(systemName: "xmark")
+                    .font(.app(13, weight: .semibold))
+                    .foregroundStyle(Theme.muted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(tr("Скрыть подсказку"))
+            .accessibilityIdentifier("hideLost")
+            // Level with the text's first line.
+            .padding(.top, 4)
+        }
+        .background(Theme.well, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .offset(x: drag.x + away)
+        .onChange(of: drag.x != 0) { _, moved in
+            if moved {
+                swiping = true
+            } else {
+                // After the button has had its say about this touch.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { swiping = false }
+            }
+        }
+        // Next to the page's own gesture, not instead of it: the page scrolls from here too.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 15, coordinateSpace: .global)
+                .updating($drag) { value, drag, _ in
+                    let sideways = drag.sideways ?? (abs(value.translation.width) > abs(value.translation.height))
+                    drag.sideways = sideways
+                    if sideways { drag.x = value.translation.width }
+                }
+                .onEnded { value in
+                    // Far enough, or fast enough to get there. No more than
+                    // there is from «Открыть» to the screen's left edge.
+                    let x = value.translation.width, end = value.predictedEndTranslation.width
+                    guard abs(x) > abs(value.translation.height), abs(x) > 40, abs(end) > 80, x * end > 0 else { return }
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        away = x > 0 ? 600 : -600
+                    } completion: {
+                        hide()
+                    }
+                }
+        )
     }
 }

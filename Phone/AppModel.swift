@@ -108,6 +108,18 @@ final class AppModel: ObservableObject {
             writeContactsToToys()
         }
     }
+    @Published private var hiddenLost: HiddenLost
+    /// Out of touch, and not put away by hand: what «Нет связи с …» on the
+    /// home screen says.
+    var lostToShow: [Device] {
+        Hints.lost(devices).filter { device in
+            Kinds.date(device.last_seen_at).map { !hiddenLost.hides(device.id, seen: $0) } ?? true
+        }
+    }
+    /// The cross or a swipe on that banner: every device it named.
+    func hideLost(_ lost: [Device]) {
+        hiddenLost.hide(lost.compactMap { device in Kinds.date(device.last_seen_at).map { (id: device.id, seen: $0) } })
+    }
     @Published private(set) var devicesLoaded = false
     @Published private(set) var devicesProblem: String?
     /// The device cards open in «Устройства», by id (a demo opens one itself).
@@ -290,6 +302,7 @@ final class AppModel: ObservableObject {
         receiveHere = defaults.object(forKey: "receiveHere") as? Bool ?? true
         acceptAnyone = defaults.object(forKey: "acceptAnyone") as? Bool ?? false
         anyoneWait = AnyoneWait(defaults: defaults)
+        hiddenLost = HiddenLost(defaults: defaults)
         if demo == nil {
             signalAnyone = { [api] in try await api.signalAnyone() }
         } else {
@@ -978,6 +991,7 @@ final class AppModel: ObservableObject {
         guard demo == nil else { return }
         do {
             devices = try await api.devices()
+            hiddenLost.loaded(devices.map(\.id))
             devicesLoaded = true
             keepForNextStart()
             devicesProblem = nil
@@ -1375,6 +1389,7 @@ final class AppModel: ObservableObject {
         // Not carried over to whoever signs in here next.
         lastSent = [:]
         pausedUntil = nil
+        hiddenLost.clear()
         anyoneSend?.cancel()
         sendingAnyone = false
         anyoneWait.clear()

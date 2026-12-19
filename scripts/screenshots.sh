@@ -14,7 +14,7 @@ case "$app" in
     *iphonesimulator*)
         bundle=me.lovearound.ios
         os=iOS
-        screens="signin how notifyIntro home sent anyone anyoneSending anyoneWait empty start signal paused offHere notifyOff hints book contact add choose toys board pair device deviceWho deviceDoes deviceBoard connect nearby confirmBoard wifi connected toyNotice deviceParts light button toy devicePhone devicePaused deviceComputer deviceTelegram deviceWatch deviceUnknown deviceOwn settings settingsAccount settingsWho notifyLook verify verifyOld"
+        screens="signin how notifyIntro home sent anyone anyoneSending anyoneWait empty start signal paused offHere notifyOff hints hintsHidden book contact add choose toys board pair device deviceWho deviceDoes deviceBoard connect nearby confirmBoard wifi connected toyNotice deviceParts light button toy devicePhone devicePaused deviceComputer deviceTelegram deviceWatch deviceUnknown deviceOwn settings settingsAccount settingsWho notifyLook verify verifyOld"
         ;;
     *)
         bundle=me.lovearound.ios.watchkitapp
@@ -69,3 +69,13 @@ for lang in ru en; do
         echo "$lang/$screen.png"
     done
 done
+
+# The hints once more in French, where their texts are the longest.
+if [ "$os" = iOS ]; then
+    mkdir -p "$out/fr"
+    xcrun simctl launch --terminate-running-process "$udid" "$bundle" \
+        --demo hints -AppleLanguages "(fr)" -AppleLocale fr >/dev/null
+    sleep 3
+    xcrun simctl io "$udid" screenshot "$out/fr/hints.png" >/dev/null
+    echo "fr/hints.png"
+fi

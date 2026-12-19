@@ -165,6 +165,8 @@ GitHub Actions (`.github/workflows/build.yml`) builds both apps for the
 simulator on every push, runs the UI tests on made-up data and takes a
 screenshot of every screen in Russian and English (artifact `screenshots`).
 `AnyoneWaitTests` there checks the rules of «Кому-нибудь»'s hour without the app.
+`HiddenLostTests`, as quick, checks which «Нет связи с …» hints put away by hand
+stay away; the workflow doesn't run it yet (`-only-testing:LoveAroundUITests/HiddenLostTests`).
 Locally, the iPhone app (the scheme `LoveAround` builds the watch app inside
 it; `LoveAroundWatch` builds the watch app alone):
 
@@ -208,14 +210,15 @@ dictionaries, so the same thing reads the same everywhere: «Кому-нибуд
 
 A signal carries no sender. The apps send only what the API needs. The
 iPhone keeps the account's Firebase refresh token in its Keychain, and my
-color, the pause, when it last sent to whom, which Bluetooth toys are its
-own and the name (not the password) of the Wi-Fi it gave a board in
-`UserDefaults`; a board's Wi-Fi password goes from the phone to the board
-over Bluetooth, encrypted, and nowhere else; the watch
-keeps its device token and the account's email, and my color. The server
-keeps Apple's push token of each (hashed as the key, the token itself to
-send). Nothing else. Each bundle
-says so in its `PrivacyInfo.xcprivacy`. See [lovearound.me/privacy](https://lovearound.me/privacy).
+color, the pause, when it last sent to whom, whose «Нет связи с …» hints were
+put away, which Bluetooth toys are its own and the name (not the password)
+of the Wi-Fi it gave a board in `UserDefaults`; a board's Wi-Fi password
+goes from the phone to the board over Bluetooth, encrypted, and nowhere
+else; the watch keeps its device token and the account's email, and my
+color. The server keeps Apple's push token of each (hashed as the key, the
+token itself to send). Nothing else. Each bundle says so in its
+`PrivacyInfo.xcprivacy`.
+See [lovearound.me/privacy](https://lovearound.me/privacy).
 
 ## License
 

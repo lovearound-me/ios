@@ -615,6 +615,57 @@ final class PhoneDemoUITests: XCTestCase {
         XCTAssertTrue(step.waitForNonExistence(timeout: 5))
     }
 
+    /// «Нет связи с …» goes with its cross, the other hints stay, and
+    /// «Устройства» still says the lamp is out of touch.
+    func testLostHintGoesWithItsCross() {
+        let app = XCUIApplication.russian(demo: "hints")
+        let cross = app.buttons["hideLost"]
+        XCTAssertTrue(cross.waitForExistence(timeout: 10))
+        XCTAssertEqual(cross.label, "Скрыть подсказку")
+        XCTAssertTrue(app.lostHint.exists)
+        cross.tap()
+        XCTAssertTrue(app.lostHint.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(cross.exists)
+        XCTAssertTrue(app.staticTexts["Telegram не получает сердечки: бот заблокирован."].exists)
+        app.openTab("Устройства")
+        let lamp = app.scrolledTo("device-d2")
+        XCTAssertTrue(lamp.waitForExistence(timeout: 5))
+        XCTAssertFalse(lamp.label.contains("● в сети"), lamp.label)
+    }
+
+    /// The page scrolls from the hint as from anywhere; a swipe to the left
+    /// puts it away, even from «Открыть», which isn't pressed by it.
+    func testLostHintScrollsAndGoesWithASwipe() {
+        let app = XCUIApplication.russian(demo: "hints")
+        XCTAssertTrue(app.lostHint.waitForExistence(timeout: 10))
+        let before = app.lostHint.frame.minY
+        app.lostHint.swipeUp(velocity: .slow)
+        XCTAssertTrue(app.lostHint.exists)
+        XCTAssertLessThan(app.lostHint.frame.minY, before - 30)
+        app.swipeDown()
+        let open = app.buttons["openLost"]
+        XCTAssertTrue(open.isHittable)
+        let start = open.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -95, dy: 5)))
+        XCTAssertTrue(app.lostHint.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.element("anyone").exists, "still the home screen")
+    }
+
+    /// To the right too; a short nudge brings it back, and «Открыть» opens the lamp's card.
+    func testLostHintNudgedSwipedRightAndOpened() {
+        let app = XCUIApplication.russian(demo: "hints")
+        XCTAssertTrue(app.lostHint.waitForExistence(timeout: 10))
+        let middle = app.lostHint.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 50, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        XCTAssertFalse(app.lostHint.waitForNonExistence(timeout: 2))
+        app.buttons["openLost"].tap()
+        XCTAssertTrue(app.element("deviceHeader").waitForExistence(timeout: 5))
+        app.openTab("Сердечки")
+        XCTAssertTrue(app.lostHint.waitForExistence(timeout: 5))
+        app.lostHint.swipeRight()
+        XCTAssertTrue(app.lostHint.waitForNonExistence(timeout: 5))
+    }
+
     /// «Устройства» in two groups: the apps first, with their own status.
     func testDeviceListHasTwoGroups() {
         let app = XCUIApplication.russian(demo: "toys")
@@ -743,6 +794,11 @@ extension XCUIApplication {
     /// What the made-up server says next (`LA_ANYONE`, Phone/Demo.swift).
     func server(_ words: String) {
         element("server \(words)").tap()
+    }
+
+    /// The text of «Нет связи с …» (demo `hints`).
+    var lostHint: XCUIElement {
+        staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Нет связи с «Котик на полке»")).firstMatch
     }
 
     func element(_ id: String) -> XCUIElement {
