@@ -292,15 +292,18 @@ targets:
 
   # The iPhone app in a simulator: PhoneDemoUITests on made-up data (CI),
   # PhoneLiveUITests against the server (on a Mac, see the file);
-  # AnyoneWaitTests (CI) and HiddenLostTests are plain logic.
+  # AnyoneWaitTests (CI), HiddenLostTests and ToyMessagesTests are plain logic.
   LoveAroundUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
       - path: PhoneUITests
-      # AnyoneWaitTests and HiddenLostTests check them on their own, without the app.
+      # Compile the logic under test here so those tests can run without launching the app.
       - path: Phone/AnyoneWait.swift
       - path: Phone/HiddenLost.swift
+      - path: Phone/ButtonTarget.swift
+      - path: Phone/ToyMessages.swift
+      - path: Shared/Contact.swift
     dependencies:
       - target: LoveAround
     settings:

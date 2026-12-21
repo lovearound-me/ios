@@ -5,107 +5,6 @@ import SwiftUI
 // standard settings, and the card draws a row per part. Unknown kinds and
 // settings are skipped, so a newer firmware works with an older app.
 
-/// Any JSON: a setting's value is a number, a string, a switch, or an object
-/// (a button's target, a night light).
-enum JSONValue: Codable, Equatable {
-    case null
-    case bool(Bool)
-    case int(Int)
-    case double(Double)
-    case string(String)
-    case array([JSONValue])
-    case object([String: JSONValue])
-
-    init(from decoder: Decoder) throws {
-        let value = try decoder.singleValueContainer()
-        if value.decodeNil() {
-            self = .null
-        } else if let it = try? value.decode(Bool.self) {
-            self = .bool(it)
-        } else if let it = try? value.decode(Int.self) {
-            self = .int(it)
-        } else if let it = try? value.decode(Double.self) {
-            self = .double(it)
-        } else if let it = try? value.decode(String.self) {
-            self = .string(it)
-        } else if let it = try? value.decode([JSONValue].self) {
-            self = .array(it)
-        } else {
-            self = .object(try value.decode([String: JSONValue].self))
-        }
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var value = encoder.singleValueContainer()
-        switch self {
-        case .null: try value.encodeNil()
-        case .bool(let it): try value.encode(it)
-        case .int(let it): try value.encode(it)
-        case .double(let it): try value.encode(it)
-        case .string(let it): try value.encode(it)
-        case .array(let it): try value.encode(it)
-        case .object(let it): try value.encode(it)
-        }
-    }
-
-    /// From JSONSerialization's reading.
-    init(any: Any) {
-        switch any {
-        case let it as NSNumber:
-            if CFGetTypeID(it) == CFBooleanGetTypeID() {
-                self = .bool(it.boolValue)
-            } else if let whole = Int(exactly: it) {
-                self = .int(whole)
-            } else {
-                self = .double(it.doubleValue)
-            }
-        case let it as String: self = .string(it)
-        case let it as [Any]: self = .array(it.map(JSONValue.init(any:)))
-        case let it as [String: Any]: self = .object(it.mapValues(JSONValue.init(any:)))
-        default: self = .null
-        }
-    }
-
-    /// For JSONSerialization.
-    var any: Any {
-        switch self {
-        case .null: return NSNull()
-        case .bool(let it): return it
-        case .int(let it): return it
-        case .double(let it): return it
-        case .string(let it): return it
-        case .array(let it): return it.map(\.any)
-        case .object(let it): return it.mapValues(\.any)
-        }
-    }
-
-    var bool: Bool? {
-        if case .bool(let it) = self { return it }
-        return nil
-    }
-
-    var int: Int? {
-        switch self {
-        case .int(let it): return it
-        case .double(let it): return Int(it.rounded())
-        default: return nil
-        }
-    }
-
-    var string: String? {
-        if case .string(let it) = self { return it }
-        return nil
-    }
-
-    subscript(key: String) -> JSONValue? {
-        if case .object(let it) = self { return it[key] }
-        return nil
-    }
-}
-
-/// A device's values: by part id, then by setting.
-typealias PartValues = [String: [String: JSONValue]]
-
 /// Whom a device's own list of people shows: everyone, the close ones, or
 /// the ones picked. Only a filter of what it sees.
 enum DeviceBook: Codable, Equatable {
@@ -151,11 +50,12 @@ struct DevicePart: Codable, Equatable, Identifiable {
     var effects: [String]? = nil
     var melodies: [String]? = nil
     var leds: Int? = nil
+    var targets: [String]? = nil
 }
 
 extension DevicePart {
     private enum Keys: String, CodingKey {
-        case id, kind, settings, effects, melodies, leds
+        case id, kind, settings, effects, melodies, leds, targets
     }
 
     init(from decoder: Decoder) throws {
@@ -165,9 +65,11 @@ extension DevicePart {
         settings = (try? fields.decode([String].self, forKey: .settings)) ?? []
         effects = try? fields.decode([String].self, forKey: .effects)
         melodies = try? fields.decode([String].self, forKey: .melodies)
+        targets = try? fields.decode([String].self, forKey: .targets)
         leds = try? fields.decode(Int.self, forKey: .leds)
     }
 
+    var cyclesFavorites: Bool { known == .button && targets?.contains("favorites") == true }
     var known: PartKind? { PartKind(rawValue: kind) }
 
     func has(_ setting: String) -> Bool { settings.contains(setting) }
@@ -420,6 +322,9 @@ enum Catalog {
         case .button:
             for (gesture, prefix) in [("press", ""), ("long_press", tr("долго: ")), ("double_press", tr("дважды: "))] where part.has(gesture) {
                 switch ButtonTarget(value(gesture)) {
+                case .favorites:
+                    let label = tr("Перебирать избранных")
+                    bits.append(prefix + (Strings.lang == "de" ? label : label.localizedLowercase))
                 case .anyone: bits.append(prefix + tr("кому-нибудь"))
                 case .contact(let id): bits.append(prefix + (contacts.first { $0.id == id }?.label ?? tr("человеку")))
                 case .nothing: if gesture == "press" { bits.append(tr("ничего")) }
@@ -427,31 +332,6 @@ enum Catalog {
             }
         }
         return bits.isEmpty ? tr("включён") : bits.joined(separator: " · ")
-    }
-}
-
-/// What a press of a button does: a signal's `to`, or nothing.
-enum ButtonTarget: Equatable {
-    case nothing
-    case anyone
-    case contact(String)
-
-    init(_ value: JSONValue?) {
-        if let id = value?["contact"]?.string {
-            self = .contact(id)
-        } else if value?["anyone"]?.bool == true {
-            self = .anyone
-        } else {
-            self = .nothing
-        }
-    }
-
-    var json: JSONValue {
-        switch self {
-        case .nothing: return .null
-        case .anyone: return .object(["anyone": .bool(true)])
-        case .contact(let id): return .object(["contact": .string(id)])
-        }
     }
 }
 

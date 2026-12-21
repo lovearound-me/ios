@@ -243,22 +243,18 @@ extension AppModel {
         writeContacts(device)
     }
 
-    /// A toy that sends and has a screen to pick on gets the people its
+    /// A sending toy with a screen or a cycling button gets the people its
     /// book shows, as the server would give them to a board: only when the
     /// list changed. 40 at most, short labels: a message is 4 KB.
     func writeContacts(_ device: Device) {
         guard device.throughPhone, device.sends, toys.near.contains(device.id),
-              (device.about?.parts ?? []).contains(where: { $0.known == .screen }) else { return }
-        let people = device.people(of: contacts).prefix(40).map { person -> [String: Any] in
+              (device.about?.parts ?? []).contains(where: { $0.known == .screen || $0.cyclesFavorites }) else { return }
+        ToyMessages.writeContacts(device.people(of: contacts), cached: &toyContacts[device.id], rgb: { person in
             let hex = Palette.all[((person.color ?? 0) % Palette.all.count + Palette.all.count) % Palette.all.count].color
-            return ["id": person.id, "label": String(person.label.prefix(24)), "close": person.isClose,
-                    "rgb": String(format: "#%06X", hex)]
+            return String(format: "#%06X", hex)
+        }) { message in
+            toys.send(message, to: device.id)
         }
-        let message: [String: Any] = ["type": "contacts", "contacts": Array(people)]
-        guard let data = try? JSONSerialization.data(withJSONObject: message, options: [.sortedKeys]),
-              toyContacts[device.id] != data else { return }
-        toyContacts[device.id] = data
-        toys.send(message, to: device.id)
     }
 
     /// The book or the people changed: the toys near get the new list.
@@ -331,9 +327,7 @@ extension AppModel {
         Task { try? await api.postToyState(id, rev: nil, battery: level) }
     }
 
-    /// A press on the toy woke the app: it sends as the button is set.
-    /// A heart picked on a toy's screen: sent as the toy, and the server's
-    /// answer goes back so its screen can say what happened.
+    /// Forward the toy’s signal and return the status to the board.
     private func toySignal(_ id: String, _ to: Any) {
         guard demo == nil, signedIn, let device = devices.first(where: { $0.id == id }) else { return }
         guard device.sends else {
@@ -355,8 +349,8 @@ extension AppModel {
 
     private func toyPressed(_ id: String, _ part: String, _ gesture: String) {
         guard demo == nil, signedIn, let device = devices.first(where: { $0.id == id }), device.sends else { return }
-        let target = ButtonTarget(device.values?[part]?[gesture])
-        guard target != .nothing else { return }
-        Task { try? await api.signal(to: target.json.any) }
+        ToyMessages.toyPressed(device.values, part, gesture) { to in
+            Task { try? await api.signal(to: to.any) }
+        }
     }
 }

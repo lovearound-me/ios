@@ -996,6 +996,12 @@ final class AppModel: ObservableObject {
             keepForNextStart()
             devicesProblem = nil
             mirrorOwnDevice()
+            // Changes made on another phone reach a connected toy without reconnecting.
+            for device in devices where ToyMessages.needsSettings(
+                throughPhone: device.throughPhone, near: toys.near.contains(device.id), applied: device.isApplied
+            ) {
+                writeSettings(device)
+            }
         } catch let error as AuthError where error.endsSession {
             signOut()
         } catch {
@@ -1043,6 +1049,7 @@ final class AppModel: ObservableObject {
             let updated = try await api.updateDevice(id, change)
             if let j = devices.firstIndex(where: { $0.id == id }) {
                 devices[j] = updated
+                if updated.throughPhone { writeSettings(updated) }
             }
             // This iPhone's own card: its switches here follow.
             if id == ownDeviceID { mirrorOwnDevice() }

@@ -236,7 +236,7 @@ final class DemoBoardLink: BoardLink {
              "effects": ["glow", "heartbeat", "wave", "sparkle", "rainbow"]],
             ["id": "beep", "kind": "sound", "settings": ["on", "volume", "melody"],
              "melodies": ["short", "two_notes", "heartbeat"]],
-            ["id": "btn", "kind": "button", "settings": ["press", "long_press", "double_press", "confirm"]],
+            ["id": "btn", "kind": "button", "targets": ["favorites"], "settings": ["press", "long_press", "double_press", "confirm"]],
         ],
     ]
 

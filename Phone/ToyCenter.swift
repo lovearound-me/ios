@@ -20,7 +20,7 @@ final class ToyCenter: NSObject, ObservableObject {
     static let batteryService = CBUUID(string: "180F")
     static let batteryLevel = CBUUID(string: "2A19")
     /// A message is at most 4 KB.
-    static let maxMessage = 4096
+    static let maxMessage = ToyMessages.maxBytes
     /// Only what is very near shows in the search.
     static let nearEnough = -75
 

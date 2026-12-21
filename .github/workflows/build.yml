@@ -70,6 +70,7 @@ jobs:
           xcodebuild test -project LoveAround.xcodeproj -scheme LoveAround \
             -destination "id=$udid" -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
             -only-testing:LoveAroundUITests/AnyoneWaitTests \
+            -only-testing:LoveAroundUITests/ToyMessagesTests \
             -only-testing:LoveAroundUITests/PhoneDemoUITests -resultBundlePath build/phone-ui-tests.xcresult -quiet
 
       - name: Screenshots

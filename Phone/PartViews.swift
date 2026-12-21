@@ -344,8 +344,7 @@ private struct ScreenPage: View {
     }
 }
 
-/// «Кнопка»: what a short, a long and a double press send. A target is a
-/// signal's `to`, so the firmware pastes it as it is.
+/// Each gesture can send directly, let the board cycle through favorites, or do nothing.
 private struct ButtonPage: View {
     let its: PartSetter
 
@@ -369,6 +368,12 @@ private struct ButtonPage: View {
                         }
                     }
                     .accessibilityIdentifier(gesture + "-who")
+                }
+                if its.part.cyclesFavorites {
+                    choice(tr("Перебирать избранных"), picked: target == .favorites, id: gesture + "-favorites",
+                           hint: tr("Каждое нажатие выбирает следующего человека. Плата мигает его цветом. Пауза 3 секунды — и сердечко улетит.")) {
+                        its.put(gesture, ButtonTarget.favorites.json)
+                    }
                 }
                 choice(tr("Ничего"), picked: target == .nothing, id: gesture + "-nothing") {
                     its.put(gesture, .null)
@@ -410,13 +415,19 @@ private struct ButtonPage: View {
         return people + its.model.contacts.filter { $0.id == id }
     }
 
-    private func choice(_ title: String, picked: Bool, id: String, action: @escaping () -> Void) -> some View {
+    private func choice(_ title: String, picked: Bool, id: String, hint: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack {
-                Text(title).foregroundStyle(Theme.ink)
-                Spacer()
-                if picked {
-                    Image(systemName: "checkmark").font(.app(15, weight: .bold)).foregroundStyle(Theme.link)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(title).foregroundStyle(Theme.ink)
+                    Spacer()
+                    if picked {
+                        Image(systemName: "checkmark").font(.app(15, weight: .bold)).foregroundStyle(Theme.link)
+                    }
+                }
+                if picked, let hint {
+                    Text(hint).font(.app(13)).foregroundStyle(Theme.muted)
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

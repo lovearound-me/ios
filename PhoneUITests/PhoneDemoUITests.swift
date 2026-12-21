@@ -389,6 +389,13 @@ final class PhoneDemoUITests: XCTestCase {
         XCTAssertTrue(nothing.waitForExistence(timeout: 10))
         XCTAssertTrue(app.element("press-anyone").isSelected)
         XCTAssertTrue(app.element("long_press-who").exists)
+        let favorites = app.element("press-favorites")
+        let hint = "Каждое нажатие выбирает следующего человека. Плата мигает его цветом. Пауза 3 секунды — и сердечко улетит."
+        XCTAssertFalse(favorites.label.contains(hint))
+        favorites.tap()
+        XCTAssertTrue(favorites.isSelected)
+        XCTAssertTrue(favorites.label.contains(hint))
+        XCTAssertFalse(app.element("long_press-favorites").label.contains(hint))
         nothing.tap()
         XCTAssertTrue(nothing.isSelected)
         app.navigationBars.buttons.firstMatch.tap()
