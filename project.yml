@@ -34,6 +34,15 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: CY8GRX7426
     SWIFT_VERSION: "5.0"
+    # One compilation cache for every checkout and workspace on this computer, so
+    # a new workspace reuses what another one compiled. Safe to delete any time.
+    COMPILATION_CACHE_ENABLE_CACHING: "YES"
+    COMPILATION_CACHE_CAS_PATH: "$(HOME)/Library/Caches/LoveAround/CompilationCache"
+    # Without these the cache keys hold the checkout's own path.
+    SWIFT_ENABLE_PREFIX_MAPPING: "YES"
+    SWIFT_ENABLE_PROJECT_PREFIX_MAPPING: "YES"
+    CLANG_ENABLE_PREFIX_MAPPING: "YES"
+    CLANG_ENABLE_PROJECT_PREFIX_MAPPING: "YES"
 
 targets:
   LoveAround:

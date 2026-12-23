@@ -176,6 +176,12 @@ it; `LoveAroundWatch` builds the watch app alone):
     scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/LoveAround.app shots/phone
     scripts/screenshots.sh build/Build/Products/Debug-watchsimulator/LoveAround.app shots/watch
 
+Always build into `build`, one folder per workspace, and reuse it: a new
+`-derivedDataPath` for each round takes up to 3 GB and starts cold. Compiled code
+is also shared between workspaces through `~/Library/Caches/LoveAround/CompilationCache`
+(set in `project.yml`). It has no size limit; delete it when it grows too big, and
+the next build fills it again.
+
 UI tests tap through the apps in a simulator. `PhoneDemoUITests` and
 `DemoUITests` (made-up data) run in CI. On a Mac only, against the real
 server (see the files for how): `PhoneLiveUITests` opens the test account
