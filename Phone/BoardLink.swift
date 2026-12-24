@@ -232,7 +232,7 @@ final class DemoBoardLink: BoardLink {
         "proto": 1, "model": "heart-ring", "firmware": "2.1.0", "wants": ["receive", "send"], "links": ["server", "phone"],
         "parts": [
             ["id": "ring", "kind": "light", "leds": 24,
-             "settings": ["on", "color", "brightness", "effect", "speed", "duration", "idle"],
+             "settings": ["on", "color", "brightness", "effect", "idle"],
              "effects": ["glow", "heartbeat", "wave", "sparkle", "rainbow"]],
             ["id": "beep", "kind": "sound", "settings": ["on", "volume", "melody"],
              "melodies": ["short", "two_notes", "heartbeat"]],

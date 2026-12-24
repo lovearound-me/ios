@@ -18,6 +18,27 @@ final class ToyMessagesTests: XCTestCase {
         XCTAssertFalse(ToyMessages.needsSettings(throughPhone: true, near: true, applied: true))
     }
 
+    func testAToyWithAPhoneIsNotANewBoard() {
+        // Its phone's toy says only its name; waiting for a phone, its service too.
+        XCTAssertFalse(ToyMessages.waitsForSetup(toy: false, mine: true, wifiSetup: false))
+        XCTAssertFalse(ToyMessages.waitsForSetup(toy: false, mine: false, wifiSetup: false))
+        XCTAssertFalse(ToyMessages.waitsForSetup(toy: true, mine: true, wifiSetup: false))
+        XCTAssertTrue(ToyMessages.waitsForSetup(toy: true, mine: false, wifiSetup: false))
+        // A board to be given its Wi-Fi, a known one too.
+        XCTAssertTrue(ToyMessages.waitsForSetup(toy: false, mine: true, wifiSetup: true))
+    }
+
+    /// The night light's color and brightness changed one after the other, in
+    /// either order, both stay; a late change doesn't switch it on again.
+    func testOneFieldOfAnObjectChanges() {
+        let night = JSONValue.object(["color": .string("#E86A9A"), "brightness": .int(10)])
+        let both = JSONValue.object(["color": .string("#4E9BD8"), "brightness": .int(60)])
+        XCTAssertEqual(night.with("color", .string("#4E9BD8"))?.with("brightness", .int(60)), both)
+        XCTAssertEqual(night.with("brightness", .int(60))?.with("color", .string("#4E9BD8")), both)
+        XCTAssertNil(JSONValue.string("off").with("color", .string("#4E9BD8")))
+        XCTAssertNil(JSONValue.string("off").with("brightness", .int(60)))
+    }
+
     func testContactsFitAndRetryAfterRefusal() throws {
         let people = (0..<45).map { Contact(id: String($0), label: String(repeating: "💚", count: 24),
                                           position: $0, close: $0 >= 43, color: nil) }

@@ -138,32 +138,63 @@ struct BookView: View {
     }
 }
 
-/// The twelve colors in two rows of six.
+/// The twelve colors, six in a row, or four where six would be too close to
+/// tap. With an `id`, each has an identifier of its own: «color-2».
 struct ColorSwatches: View {
     @Binding var selection: Int
+    var id: String?
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 6), spacing: 10) {
-            ForEach(Palette.all.indices, id: \.self) { index in
-                Button { selection = index } label: {
-                    Circle()
-                        .fill(Palette.color(index))
-                        .frame(width: 38, height: 38)
-                        .overlay {
-                            if selection == index {
-                                Circle().strokeBorder(Theme.paper, lineWidth: 3).padding(3)
-                                Image(systemName: "checkmark")
-                                    .font(.app(14, weight: .bold))
-                                    .foregroundStyle(.white)
-                            }
-                        }
+        ViewThatFits(in: .horizontal) {
+            rows(6)
+            rows(4)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func rows(_ columns: Int) -> some View {
+        VStack(spacing: 4) {
+            ForEach(Array(stride(from: 0, to: Palette.all.count, by: columns)), id: \.self) { first in
+                HStack(spacing: 0) {
+                    ForEach(first..<min(first + columns, Palette.all.count), id: \.self) { index in
+                        if index > first { Spacer(minLength: 0) }
+                        swatch(index)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Palette.all[index].name)
-                .accessibilityAddTraits(selection == index ? .isSelected : [])
             }
         }
-        .padding(.vertical, 6)
+    }
+
+    private func swatch(_ index: Int) -> some View {
+        Button { selection = index } label: {
+            Circle()
+                .fill(Palette.color(index))
+                .frame(width: 38, height: 38)
+                .overlay {
+                    if selection == index {
+                        Circle().strokeBorder(Theme.paper, lineWidth: 3).padding(3)
+                        Image(systemName: "checkmark")
+                            .font(.app(14, weight: .bold))
+                            .foregroundStyle(Self.mark(on: Palette.all[index].color))
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Palette.all[index].name)
+        .accessibilityIdentifier(id.map { "\($0)-\(index)" } ?? "")
+        .accessibilityAddTraits(selection == index ? .isSelected : [])
+    }
+
+    /// A check that is seen on the color: white is lost on the light ones.
+    private static func mark(on rgb: UInt32) -> Color {
+        func linear(_ shift: UInt32) -> Double {
+            let c = Double((rgb >> shift) & 0xFF) / 255
+            return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+        return luminance > 0.3 ? Color(hex: 0x2B211D) : .white
     }
 }
 

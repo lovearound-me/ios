@@ -557,10 +557,10 @@ private struct NearbyList: View {
                         .font(.app(26))
                         .foregroundStyle(Theme.link)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(tr("Зажми кнопку на устройстве на 3 секунды, пока оно не замигает. Так его будет видно 5 минут."))
+                        Text(tr("Новое устройство просто включи: первые 5 минут кнопка не нужна."))
                             .font(.app(15))
                             .foregroundStyle(Theme.ink)
-                        Text(tr("Новое устройство видно сразу, кнопка не нужна."))
+                        Text(tr("Включено давно? Зажми на нём кнопку, пока не загорится белый свет или не заполнится полоска на экране. Держи не дольше 12 секунд."))
                             .font(.app(14))
                             .foregroundStyle(Theme.muted)
                     }
@@ -1090,7 +1090,7 @@ struct WifiView: View {
     }
 }
 
-/// The last step: what is done and what is being done; then «Проверить»
+/// The last step: what is done and what is being done; then «Пробное сердечко»
 /// and «Настроить».
 struct ConnectProgressView: View {
     @EnvironmentObject var model: AppModel
@@ -1179,7 +1179,7 @@ struct ConnectProgressView: View {
                     Button {
                         Task { await model.preview(model.devices.first { $0.id == device.id } ?? device) }
                     } label: {
-                        Label(tr("Проверить"), systemImage: "heart.fill")
+                        Label(tr("Пробное сердечко"), systemImage: "heart.fill")
                     }
                     .buttonStyle(WideButton(filled: false))
                     .accessibilityIdentifier("connectPreview")

@@ -4,6 +4,14 @@ import Foundation
 enum ToyMessages {
     static let maxBytes = 4096
 
+    /// Whether a device heard nearby belongs in the search. A toy says so with
+    /// its service, unless it is this phone's already; a board with Wi-Fi with
+    /// its setup service. The name alone is not enough: a toy that has its
+    /// phone, this one or another, goes on saying the name, and it is no new board.
+    static func waitsForSetup(toy: Bool, mine: Bool, wifiSetup: Bool) -> Bool {
+        toy ? !mine : wifiSetup
+    }
+
     static func needsSettings(throughPhone: Bool, near: Bool, applied: Bool) -> Bool {
         throughPhone && near && !applied
     }

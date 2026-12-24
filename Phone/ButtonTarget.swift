@@ -97,6 +97,13 @@ enum JSONValue: Codable, Equatable {
         if case .object(let it) = self { return it[key] }
         return nil
     }
+
+    /// The object with one field changed; nil if it is no object.
+    func with(_ key: String, _ value: JSONValue) -> JSONValue? {
+        guard case .object(var it) = self else { return nil }
+        it[key] = value
+        return .object(it)
+    }
 }
 
 /// A device's values: by part id, then by setting.

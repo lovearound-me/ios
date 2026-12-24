@@ -293,7 +293,7 @@ final class API {
         return try decode(Device.self, try await request("PATCH", "v1/devices/\(id)/settings", body: body))
     }
 
-    /// «Проверить»: a heart on that one device, as it is set now. 409
+    /// «Пробное сердечко»: a heart on that one device, as it is set now. 409
     /// "offline" without an open socket of it.
     func previewDevice(_ id: String) async throws {
         _ = try await request("POST", "v1/devices/\(id)/preview")

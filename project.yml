@@ -301,7 +301,7 @@ targets:
 
   # The iPhone app in a simulator: PhoneDemoUITests on made-up data (CI),
   # PhoneLiveUITests against the server (on a Mac, see the file);
-  # AnyoneWaitTests (CI), HiddenLostTests and ToyMessagesTests are plain logic.
+  # AnyoneWaitTests (CI), HiddenLostTests, ToyMessagesTests, UnsavedValuesTests and NightLightsTests are plain logic.
   LoveAroundUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -312,6 +312,8 @@ targets:
       - path: Phone/HiddenLost.swift
       - path: Phone/ButtonTarget.swift
       - path: Phone/ToyMessages.swift
+      - path: Phone/UnsavedValues.swift
+      - path: Phone/NightLights.swift
       - path: Shared/Contact.swift
     dependencies:
       - target: LoveAround

@@ -260,11 +260,11 @@ final class AppModel: ObservableObject {
     private var deviceMadeAt = Date.distantPast
     /// The account has too many devices: the old way until the next launch.
     private var cannotMakeDevice = false
-    // Device values on their way to the server (DeviceModel.swift): what
-    // changed and isn't sent yet, the wait before sending, who is sending.
-    var pendingValues: [String: PartValues] = [:]
+    // Device values on their way to the server (DeviceModel.swift), and the
+    // wait before sending.
+    var unsaved = UnsavedValues()
+    let nightLights: NightLights
     var valueWaits: [String: Task<Void, Never>] = [:]
-    var valueFlights: Set<String> = []
     /// When a heart last went to the toys: the socket and the notification
     /// both come for one heart.
     var lastToyHeart = Date.distantPast
@@ -303,6 +303,7 @@ final class AppModel: ObservableObject {
         acceptAnyone = defaults.object(forKey: "acceptAnyone") as? Bool ?? false
         anyoneWait = AnyoneWait(defaults: defaults)
         hiddenLost = HiddenLost(defaults: defaults)
+        nightLights = NightLights(defaults: defaults)
         if demo == nil {
             signalAnyone = { [api] in try await api.signalAnyone() }
         } else {
@@ -989,9 +990,12 @@ final class AppModel: ObservableObject {
 
     func loadDevices() async {
         guard demo == nil else { return }
+        let start = unsaved.mark
         do {
-            devices = try await api.devices()
+            guard let list = try await upToDateDevices() else { return }
+            devices = list.map(settled)
             hiddenLost.loaded(devices.map(\.id))
+            nightLights.loaded(devices.map(\.id))
             devicesLoaded = true
             keepForNextStart()
             devicesProblem = nil
@@ -1002,11 +1006,25 @@ final class AppModel: ObservableObject {
             ) {
                 writeSettings(device)
             }
+        } catch where unsaved.isOver(start) {
+            // Another session's.
         } catch let error as AuthError where error.endsSession {
             signOut()
         } catch {
             devicesProblem = tr("Не получилось загрузить устройства")
         }
+    }
+
+    /// A list no save came in the middle of: one that may be older is asked
+    /// for again. Nil: the person signed out, or saves kept coming.
+    private func upToDateDevices() async throws -> [Device]? {
+        for _ in 0..<3 {
+            let asked = unsaved.mark
+            let list = try await api.devices()
+            if unsaved.isOver(asked) { return nil }
+            if unsaved.mark == asked { return list }
+        }
+        return nil
     }
 
     /// A board of one's own: its token comes back once, to paste into the firmware.
@@ -1030,6 +1048,8 @@ final class AppModel: ObservableObject {
             }
         }
         forgetDevice(device)
+        valueWaits.removeValue(forKey: device.id)?.cancel()
+        unsaved.forget(device.id)
         devices.removeAll { $0.id == device.id }
         toysPath.removeAll { $0 == device.id }
     }
@@ -1045,8 +1065,18 @@ final class AppModel: ObservableObject {
         if demo != nil {
             return true
         }
+        let mark = unsaved.mark
         do {
-            let updated = try await api.updateDevice(id, change)
+            let answer = try await api.updateDevice(id, change)
+            if unsaved.isOver(mark) { return false }
+            if unsaved.isStale(id, since: mark) {
+                // Its settings may be from before a save that came meanwhile,
+                // or the device is gone: the list knows.
+                Task { await loadDevices() }
+                return true
+            }
+            unsaved.edited(id)
+            let updated = settled(answer)
             if let j = devices.firstIndex(where: { $0.id == id }) {
                 devices[j] = updated
                 if updated.throughPhone { writeSettings(updated) }
@@ -1054,11 +1084,16 @@ final class AppModel: ObservableObject {
             // This iPhone's own card: its switches here follow.
             if id == ownDeviceID { mirrorOwnDevice() }
             return true
+        } catch where unsaved.isOver(mark) {
+            // Another session's.
         } catch let error as AuthError where error.endsSession {
             signOut()
         } catch {
             if let j = devices.firstIndex(where: { $0.id == id }) {
-                devices[j] = before
+                // Its settings are not this change's: they stay as they are now.
+                var back = before
+                back.takeValues(of: devices[j])
+                devices[j] = back
             }
             show((error as? APIError)?.status == 429 ? error.localizedDescription : tr("Не получилось сохранить"), failed: true)
         }
@@ -1380,7 +1415,7 @@ final class AppModel: ObservableObject {
         pairing = nil
         connecting = nil
         toyGone = nil
-        pendingValues = [:]
+        unsaved.clear()
         valueWaits.values.forEach { $0.cancel() }
         valueWaits = [:]
         if demo == nil { toys.reset() }
@@ -1397,6 +1432,7 @@ final class AppModel: ObservableObject {
         lastSent = [:]
         pausedUntil = nil
         hiddenLost.clear()
+        nightLights.clear()
         anyoneSend?.cancel()
         sendingAnyone = false
         anyoneWait.clear()

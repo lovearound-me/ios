@@ -9,7 +9,16 @@ struct MadeAndDropped: LocalizedError {
     var errorDescription: String? { (error as? LocalizedError)?.errorDescription }
 }
 
-/// Device protocol v1 on the model: values and «Проверить», the steps of a
+extension Device {
+    /// The settings, and how far the device is with them, as `other` has them.
+    mutating func takeValues(of other: Device) {
+        values = other.values
+        rev = other.rev
+        applied = other.applied
+    }
+}
+
+/// Device protocol v1 on the model: values and «Пробное сердечко», the steps of a
 /// setup over Bluetooth, and the Bluetooth-only toys this phone talks for.
 extension AppModel {
     // MARK: Values
@@ -26,7 +35,12 @@ extension AppModel {
             demoApply(id)
             return
         }
-        pendingValues[id, default: [:]][part.id, default: [:]][setting] = value
+        unsaved.change(id, part.id, setting, value)
+        // What the page shows is no longer what the server has or the device
+        // confirmed: without a `rev` it goes to no toy, also after a refusal
+        // or a restart, until the server's own values are read.
+        devices[i].rev = nil
+        devices[i].applied = nil
         sendValues(id, after: 0.6)
     }
 
@@ -43,48 +57,87 @@ extension AppModel {
 
     /// Sends what waits for `id`, one request at a time.
     func flushValues(_ id: String) async {
-        guard !valueFlights.contains(id) else {
+        guard !unsaved.isSending(id) else {
             sendValues(id, after: 0.3)
             return
         }
-        guard let sending = pendingValues.removeValue(forKey: id), !sending.isEmpty else { return }
-        valueFlights.insert(id)
-        defer { valueFlights.remove(id) }
+        guard let sending = unsaved.take(id) else { return }
+        let mark = unsaved.mark
+        // Whatever ended it, the next change can be sent.
+        defer { if !unsaved.isOver(mark) { unsaved.refused(id) } }
         do {
-            var updated = try await api.setDeviceValues(id, sending)
-            // What changed meanwhile stays on top of the server's answer.
-            for (part, settings) in pendingValues[id] ?? [:] {
-                for (setting, value) in settings {
-                    updated.values?[part]?[setting] = value == .null ? nil : value
-                }
+            let answer = try await api.setDeviceValues(id, sending)
+            // Signed out or removed meanwhile: the answer is about nothing here.
+            guard isStillHere(id, since: mark) else { return }
+            let stale = unsaved.isStale(id, since: mark)
+            unsaved.saved(id)
+            if stale {
+                // The card's other fields may be older than a change to them
+                // saved meanwhile: the list knows.
+                Task { await loadDevices() }
+                return
             }
+            let updated = settled(answer)
             replace(updated)
             if updated.throughPhone { writeSettings(updated) }
+        } catch where !isStillHere(id, since: mark) {
+            // Nothing to say or to send again.
         } catch let error as AuthError where error.endsSession {
             signOut()
         } catch let error as APIError where error.status == 429 {
             // Too many in a minute: the same values, with anything newer, a
             // little later.
-            var merged = sending
-            for (part, settings) in pendingValues[id] ?? [:] {
-                merged[part, default: [:]].merge(settings) { _, newer in newer }
-            }
-            pendingValues[id] = merged
+            unsaved.retry(id)
             sendValues(id, after: 6)
         } catch {
+            unsaved.refused(id)
             show(tr("Не получилось сохранить"), failed: true)
-            await loadDevices()
+            // Not waited for: a change made meanwhile starts a request of its own.
+            Task { await loadDevices() }
         }
     }
 
-    /// «Проверить»: a heart on that one device, as it is set now.
+    /// Whether the person is still signed in as at `mark`, and has the device.
+    private func isStillHere(_ id: String, since mark: UnsavedValues.Mark) -> Bool {
+        !unsaved.isOver(mark) && devices.contains { $0.id == id }
+    }
+
+    /// The server's `answer` with what was changed here since: no device has
+    /// that yet, and the server gave it no `rev`. Without one the values go to
+    /// no toy.
+    func settled(_ answer: Device) -> Device {
+        var out = answer
+        out.values = unsaved.onTop(of: out.values, out.id)
+        if unsaved.has(out.id) {
+            out.rev = nil
+            out.applied = nil
+        }
+        return out
+    }
+
+    /// «Пробное сердечко»: a heart on that one device, as it is set now.
     func preview(_ device: Device) async {
         if demo != nil {
             show(tr("Сердечко ушло на устройство"))
             return
         }
+        let mark = unsaved.mark
+        let refusals = unsaved.refusals(device.id)
         valueWaits[device.id]?.cancel()
-        await flushValues(device.id)
+        // The heart goes after every change, the one on its way and those
+        // behind it, but not long after the tap.
+        Task { await flushValues(device.id) }
+        let start = Date()
+        while unsaved.has(device.id), Date().timeIntervalSince(start) < 8 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        // Not as the page showed it: the refusal has said so itself.
+        if unsaved.isOver(mark) || unsaved.refusals(device.id) != refusals { return }
+        if unsaved.has(device.id) {
+            show(tr("Не получилось, попробуй ещё раз"), failed: true)
+            return
+        }
+        guard devices.contains(where: { $0.id == device.id }) else { return }
         if device.throughPhone {
             // The server can't reach a toy: this phone shows it itself.
             if toys.send(["type": "preview"], to: device.id) {
@@ -189,6 +242,7 @@ extension AppModel {
     /// A setup that didn't finish leaves nothing in the account.
     func dropUnfinished(_ id: String) async {
         if demo == nil { try? await api.deleteDevice(id) }
+        unsaved.forget(id)
         devices.removeAll { $0.id == id }
         rememberWifi(id, nil)
     }
@@ -239,7 +293,9 @@ extension AppModel {
     /// The values the server keeps, written to the toy when it is near.
     func writeSettings(_ device: Device) {
         guard device.throughPhone, device.rev != nil else { return }
-        toys.send(device.settingsMessage(), to: device.id)
+        // Values the server doesn't have yet are not this `rev`: they go to
+        // the toy once saved.
+        if !unsaved.has(device.id) { toys.send(device.settingsMessage(), to: device.id) }
         writeContacts(device)
     }
 
@@ -303,16 +359,20 @@ extension AppModel {
         let kept = (defaults.dictionary(forKey: "toyAbout") as? [String: Data])?[id]
         guard said != kept else { return }
         Task {
-            guard let settings = try? await api.putToyAbout(id, about: about) else { return }
+            let mark = unsaved.mark
+            guard let settings = try? await api.putToyAbout(id, about: about), !unsaved.isOver(mark) else { return }
             keepToyAbout(id, about)
-            if !settings.isEmpty { toys.send(settings, to: id) }
+            // A change saved or made meanwhile is newer than this answer, and
+            // goes to the toy itself.
+            if !settings.isEmpty, !unsaved.isStale(id, since: mark), !unsaved.has(id) { toys.send(settings, to: id) }
             await loadDevices()
         }
     }
 
     private func toyApplied(_ id: String, _ rev: String) {
         guard let i = devices.firstIndex(where: { $0.id == id }), devices[i].applied != rev else { return }
-        devices[i].applied = rev
+        // With a change not saved yet, it has only what was before it.
+        devices[i].applied = unsaved.has(id) ? nil : rev
         guard demo == nil else { return }
         let battery = devices[i].battery
         Task { try? await api.postToyState(id, rev: rev, battery: battery) }

@@ -51,15 +51,35 @@ struct DevicePart: Codable, Equatable, Identifiable {
     var melodies: [String]? = nil
     var leds: Int? = nil
     var targets: [String]? = nil
+    /// What it says of its effects, by the effect's word.
+    var effectInfo: [String: EffectInfo]? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, settings, effects, melodies, leds, targets
+        case effectInfo = "effect_info"
+    }
+}
+
+/// Of one effect: what the device calls it, and whether it shows the color
+/// picked.
+struct EffectInfo: Codable, Equatable {
+    var name: String? = nil
+    var color = true
+}
+
+extension EffectInfo {
+    /// Lenient: what doesn't read is as if not said.
+    init(from decoder: Decoder) throws {
+        let fields = try? decoder.container(keyedBy: CodingKeys.self)
+        let said = (try? fields?.decode(String.self, forKey: .name))?.trimmingCharacters(in: .whitespaces)
+        name = said?.isEmpty == false ? said : nil
+        color = (try? fields?.decode(Bool.self, forKey: .color)) ?? true
+    }
 }
 
 extension DevicePart {
-    private enum Keys: String, CodingKey {
-        case id, kind, settings, effects, melodies, leds, targets
-    }
-
     init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: Keys.self)
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
         kind = try fields.decode(String.self, forKey: .kind)
         id = (try? fields.decode(String.self, forKey: .id)) ?? kind
         settings = (try? fields.decode([String].self, forKey: .settings)) ?? []
@@ -67,6 +87,7 @@ extension DevicePart {
         melodies = try? fields.decode([String].self, forKey: .melodies)
         targets = try? fields.decode([String].self, forKey: .targets)
         leds = try? fields.decode(Int.self, forKey: .leds)
+        effectInfo = try? fields.decode([String: EffectInfo].self, forKey: .effectInfo)
     }
 
     var cyclesFavorites: Bool { known == .button && targets?.contains("favorites") == true }
@@ -192,15 +213,16 @@ enum Catalog {
 
     /// «розовый» for one of the twelve, the hex itself for any other.
     static func colorName(_ hex: String) -> String {
-        if hex == "random" { return tr("каждый раз другой") }
+        if hex == "random" { return tr("случайный цвет") }
         if let i = Palette.all.indices.first(where: { Catalog.hex($0) == hex.uppercased() }) {
             return Palette.all[i].name.localizedLowercase
         }
         return hex
     }
 
-    /// Names from the catalog are translated; a device's own are shown raw.
-    static func effect(_ name: String) -> String {
+    /// Names from the catalog are translated; a device's own are as it calls
+    /// them, else its bare word.
+    static func effect(_ name: String, _ part: DevicePart) -> String {
         switch name {
         case "glow": return tr("Вспышка")
         case "pulse": return tr("Пульс")
@@ -210,8 +232,13 @@ enum Catalog {
         case "fill": return tr("Заливка")
         case "sparkle": return tr("Искры")
         case "rainbow": return tr("Радуга")
-        default: return name
+        default: return part.effectInfo?[name]?.name ?? name
         }
+    }
+
+    /// Whether an effect shows the color the person picked.
+    static func usesColor(_ effect: String, _ part: DevicePart) -> Bool {
+        effect != "rainbow" && part.effectInfo?[effect]?.color != false
     }
 
     static func melody(_ name: String) -> String {
@@ -272,8 +299,7 @@ enum Catalog {
         case (.light, "color"): return .string(pink)
         case (.light, "brightness"), (.screen, "brightness"): return .int(60)
         case (.light, "effect"), (.screen, "effect"): return part.effects?.first.map(JSONValue.string) ?? .null
-        case (.light, "speed"), (.motion, "speed"): return .int(50)
-        case (.light, "duration"): return .int(3)
+        case (.motion, "speed"): return .int(50)
         case (.light, "idle"): return .string("off")
         case (.light, "auto_brightness"): return .bool(false)
         case (.sound, "volume"): return .int(50)
@@ -300,10 +326,14 @@ enum Catalog {
         var bits: [String] = []
         switch kind {
         case .light:
-            if part.has("color"), let color = value("color").string { bits.append(colorName(color)) }
-            if part.has("effect"), let effect = value("effect").string { bits.append(Catalog.effect(effect).localizedLowercase) }
+            let effect = part.has("effect") ? value("effect").string : nil
+            if part.has("color"), effect.map({ usesColor($0, part) }) ?? true, let color = value("color").string { bits.append(colorName(color)) }
+            if let effect {
+                // A name the device gave stays as written.
+                let name = Catalog.effect(effect, part)
+                bits.append(part.effectInfo?[effect]?.name == name ? name : name.localizedLowercase)
+            }
             if part.has("brightness"), let level = value("brightness").int { bits.append("\(level)%") }
-            if bits.count < 2, part.has("duration"), let seconds = value("duration").int { bits.append(seconds_(seconds)) }
         case .sound:
             if part.has("melody"), let melody = value("melody").string { bits.append(Catalog.melody(melody).localizedLowercase) }
             if part.has("volume"), let level = value("volume").int { bits.append("\(level)%") }

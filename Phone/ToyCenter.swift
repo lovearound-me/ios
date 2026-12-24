@@ -424,7 +424,7 @@ final class ToyCenter: NSObject, ObservableObject {
         "proto": 1, "model": "pulse-band", "firmware": "1.0.3", "wants": ["receive"],
         "parts": [
             ["id": "buzz", "kind": "vibration", "settings": ["on", "strength", "pattern"]],
-            ["id": "led", "kind": "light", "settings": ["on", "color", "duration"]],
+            ["id": "led", "kind": "light", "settings": ["on", "color"]],
         ],
     ]
 }
@@ -471,8 +471,8 @@ extension ToyCenter: @preconcurrency CBCentralManagerDelegate {
         let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name ?? ""
         let toy = services.contains(Self.service)
         guard toy || name.hasPrefix(ESPBoardLink.namePrefix) else { return }
-        // A toy already this phone's is not waiting to be set up.
-        if toy, known.values.contains(peripheral.identifier.uuidString) { return }
+        guard ToyMessages.waitsForSetup(toy: toy, mine: known.values.contains(peripheral.identifier.uuidString),
+                                        wifiSetup: services.contains { $0 != Self.service }) else { return }
         let entry = Found(id: peripheral.identifier, name: name.isEmpty ? "Love Around" : name, rssi: rssi, toy: toy,
                           before: toy && wasRemoved(peripheral.identifier))
         if let i = found.firstIndex(where: { $0.id == entry.id }) {

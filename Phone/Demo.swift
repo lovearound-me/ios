@@ -10,7 +10,7 @@ struct Demo {
                         "book", "contact", "add", "choose", "toys", "board", "pair", "device", "deviceWho",
                         "deviceDoes", "deviceBoard",
                         "connect", "nearby", "confirmBoard", "wifi", "connected", "toyNotice",
-                        "deviceParts", "light", "button", "toy", "devicePhone", "devicePaused", "deviceComputer",
+                        "deviceParts", "light", "lightNight", "button", "toy", "devicePhone", "devicePaused", "deviceComputer",
                         "deviceTelegram", "deviceWatch", "deviceUnknown", "deviceOwn", "settings", "settingsAccount", "settingsWho", "notifyLook", "notifyIntro",
                         "how", "start", "verify", "verifyOld"]
 
@@ -74,7 +74,7 @@ struct Demo {
                       setup: "bluetooth", link: "server", tz: TimeZone.current.identifier, book: .close, online: true,
                       about: about, rev: "demo0",
                       values: ["ring": ["on": .bool(true), "color": .string("#E86A9A"), "brightness": .int(60),
-                                        "effect": .string("heartbeat"), "speed": .int(50), "duration": .int(3), "idle": .string("off")],
+                                        "effect": .string("heartbeat"), "idle": .string("off")],
                                "beep": ["on": .bool(false), "volume": .int(40), "melody": .string("short")],
                                "btn": ["press": .object(["anyone": .bool(true)]), "long_press": .object(["contact": .string("2")]),
                                        "double_press": .null, "confirm": .bool(true)]],
@@ -89,7 +89,7 @@ struct Demo {
                       setup: "bluetooth", link: "phone", tz: TimeZone.current.identifier, book: .close,
                       about: about, rev: "demo0",
                       values: ["buzz": ["on": .bool(true), "strength": .int(60), "pattern": .string("heartbeat")],
-                               "led": ["on": .bool(true), "color": .string("random"), "duration": .int(3)]],
+                               "led": ["on": .bool(true), "color": .string("random")]],
                       applied: "demo0", battery: 64)
     }
 
@@ -216,6 +216,15 @@ struct Demo {
         case "deviceParts", "light", "button":
             model.demoSet(signedIn: true, contacts: people, devices: Demo.allDevices, tab: .toys)
             model.toysPath = ["d4"] + (name == "light" ? [DeviceCard.part("d4", "ring")] : name == "button" ? [DeviceCard.part("d4", "btn")] : [])
+        case "lightNight":
+            // The night light is on, in a color that is none of the twelve;
+            // the ring has an effect of its own, in its own colors.
+            var ring = Demo.ring()
+            ring.about?.parts[0].effects?.append("campfire")
+            ring.about?.parts[0].effectInfo = ["campfire": EffectInfo(name: Demo.said("Костёр", "Campfire"), color: false)]
+            ring.values?["ring"]?["idle"] = .object(["color": .string("#2040FF"), "brightness": .int(35)])
+            model.demoSet(signedIn: true, contacts: people, devices: [ring], tab: .toys)
+            model.toysPath = ["d4", DeviceCard.part("d4", "ring")]
         case "toy":
             model.demoSet(signedIn: true, contacts: people, devices: Demo.allDevices, tab: .toys)
             model.toysPath = ["d5"]

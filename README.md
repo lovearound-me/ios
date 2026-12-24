@@ -79,7 +79,7 @@ iPhone's receiving off.
   - **A device's card** is built from what the device said about itself
     (`DeviceParts.swift`, `PartViews.swift`): a row and a page per part
     (light, sound, vibration, motion, switch, screen, button; a kind the
-    app does not know is left out), «Проверить», who it can show and send
+    app does not know is left out), «Пробное сердечко», who it can show and send
     to, «Настроить заново». A change is sent after a pause and shows
     «Передаём устройству…» until the device says it applied it. A device
     that said nothing keeps the plain card.

@@ -366,19 +366,133 @@ final class PhoneDemoUITests: XCTestCase {
     }
 
     /// A part's page: a new color reaches the device and is in the card's
-    /// line.
+    /// line. How fast and how long is the device's own business.
     func testLightColor() {
         let app = XCUIApplication.russian(demo: "light")
-        let blue = app.element("color-2")
-        XCTAssertTrue(blue.waitForExistence(timeout: 10))
+        let row = app.buttons["color"], blue = app.element("color-2")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
         XCTAssertTrue(app.element("appliedLine").exists)
+        XCTAssertEqual(row.label, "Цвет")
+        XCTAssertEqual(row.value as? String, "Розовый")
+        XCTAssertFalse(blue.exists)
+        XCTAssertFalse(app.staticTexts["Скорость"].exists)
+        XCTAssertFalse(app.staticTexts["Сколько светится"].exists)
+        row.tap()
+        XCTAssertTrue(blue.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(blue.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(blue.frame.height, 44)
+        app.element("colorRandom").tap()
+        XCTAssertEqual(row.value as? String, "Случайный цвет")
         blue.tap()
+        XCTAssertTrue(blue.isSelected)
+        XCTAssertEqual(row.value as? String, "Голубой")
         // «Передаём устройству…» is up for under a second: too short to catch.
         XCTAssertTrue(app.element("appliedLine").waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
         let light = app.element("part-ring")
         XCTAssertTrue(light.waitForExistence(timeout: 5))
         XCTAssertTrue(light.label.contains("голубой · сердцебиение · 60%"), light.label)
+    }
+
+    /// A rainbow has its own colors: none to pick, and the card names none.
+    /// Not shining on a heart at all, the light has nothing to set but that.
+    func testLightEffects() {
+        let app = XCUIApplication.russian(demo: "light")
+        let row = app.buttons["color"], rainbow = app.element("chip-rainbow"), glow = app.element("chip-glow")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.element("chip-heartbeat").isSelected)
+        rainbow.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.sliders["Яркость"].exists)
+        glow.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(row.value as? String, "Розовый")
+        rainbow.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+
+        let on = app.element("partOn").switches.firstMatch
+        on.tap()
+        XCTAssertTrue(rainbow.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.sliders["Яркость"].exists)
+        XCTAssertTrue(app.element("nightLight").exists)
+        on.tap()
+        XCTAssertTrue(rainbow.waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        let light = app.element("part-ring")
+        XCTAssertTrue(light.waitForExistence(timeout: 5))
+        XCTAssertTrue(light.label.contains("радуга · 60%"), light.label)
+        XCTAssertFalse(light.label.contains("розовый"), light.label)
+    }
+
+    /// The night light's own color, picked the same way: only while it is on,
+    /// apart from the heart's color and from its own brightness; off and on
+    /// again, it is as it was.
+    func testNightLightColor() {
+        let app = XCUIApplication.russian(demo: "light")
+        XCTAssertTrue(app.buttons["color"].waitForExistence(timeout: 10))
+        let night = app.scrolledTo("nightLight").switches.firstMatch
+        let row = app.buttons["nightColor"], honey = app.element("nightColor-5")
+        XCTAssertFalse(row.exists)
+        night.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        app.swipeUp()
+        XCTAssertEqual(row.label, "Цвет ночника")
+        XCTAssertEqual(row.value as? String, "Розовый")
+        XCTAssertFalse(honey.exists)
+        let level = app.sliders["Яркость ночника"]
+        level.adjust(toNormalizedSliderPosition: 0.6)
+        let brightness = level.value as? String
+
+        row.tap()
+        // The circles come into view by themselves, over the button.
+        let last = app.element("nightColor-11")
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertLessThanOrEqual(last.frame.maxY, app.element("partPreview").frame.minY)
+        XCTAssertTrue(app.element("nightColor-1").isSelected)
+        XCTAssertFalse(app.element("nightColorRandom").exists)
+        // Several can be tried: a choice doesn't fold the circles.
+        for (i, name) in [(2, "Голубой"), (5, "Медовый")] {
+            app.element("nightColor-\(i)").tap()
+            XCTAssertTrue(app.element("nightColor-\(i)").isSelected)
+            XCTAssertEqual(row.value as? String, name)
+        }
+        XCTAssertFalse(app.element("nightColor-1").isSelected)
+        row.tap()
+        XCTAssertTrue(honey.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(level.value as? String, brightness)
+
+        night.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        night.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(row.value as? String, "Медовый")
+        XCTAssertFalse(honey.exists)
+        app.swipeUp()
+        XCTAssertEqual(level.value as? String, brightness)
+        app.swipeDown()
+        XCTAssertEqual(app.buttons["color"].value as? String, "Розовый")
+    }
+
+    /// A color set elsewhere that is none of the twelve: no circle is marked,
+    /// and VoiceOver hears its number.
+    /// An effect of the device's own goes by the name it gave, and one in its
+    /// own colors offers none.
+    func testLightOfItsOwn() {
+        let app = XCUIApplication.russian(demo: "lightNight")
+        let heart = app.buttons["color"], fire = app.element("chip-campfire")
+        XCTAssertTrue(heart.waitForExistence(timeout: 10))
+        XCTAssertEqual(fire.label, "Костёр")
+        fire.tap()
+        XCTAssertTrue(heart.waitForNonExistence(timeout: 5))
+        _ = app.scrolledTo("nightLight")
+        app.swipeUp()
+        let row = app.buttons["nightColor"]
+        XCTAssertEqual(row.label, "Цвет ночника")
+        XCTAssertEqual(row.value as? String, "#2040FF")
+        row.tap()
+        XCTAssertTrue(app.element("nightColor-11").waitForExistence(timeout: 5))
+        for i in 0..<12 { XCTAssertFalse(app.element("nightColor-\(i)").isSelected) }
     }
 
     /// A button's press: to someone out there, to one person of the

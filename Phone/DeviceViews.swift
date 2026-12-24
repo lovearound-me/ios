@@ -3,7 +3,7 @@ import UIKit
 
 /// A device's card: a row per part it says it is made of (protocol v1,
 /// DeviceParts.swift), who can reach it, what it does, its name; its link;
-/// «Проверить»; a board's new token; disconnecting. Each row opens a page of
+/// «Пробное сердечко»; a board's new token; disconnecting. Each row opens a page of
 /// its own. A device that said nothing about itself keeps the plain card.
 /// A phone, a computer or Telegram has only whether hearts come, who can
 /// reach it and the name (DeviceKinds.swift).
@@ -202,7 +202,7 @@ struct DeviceCard: View {
                 Button {
                     Task { await model.preview(device) }
                 } label: {
-                    Label(tr("Проверить"), systemImage: "heart.fill")
+                    Label(tr("Пробное сердечко"), systemImage: "heart.fill")
                         .font(.app(17, weight: .semibold))
                         .frame(maxWidth: .infinity)
                 }
@@ -235,7 +235,7 @@ struct DeviceCard: View {
         .alert(tr("Привязать к другому телефону"), isPresented: $rebinding) {
             Button(tr("Понятно"), role: .cancel) {}
         } message: {
-            Text(tr("Игрушка дружит с одним телефоном. Отключи её здесь, зажми её кнопку на 3 секунды и подключи с другого телефона: «Подключить устройство» → «Рядом, по Bluetooth»."))
+            Text(tr("Игрушка дружит с одним телефоном. Отключи её здесь и подключи с другого телефона: «Подключить устройство» → «Рядом, по Bluetooth»."))
         }
     }
 

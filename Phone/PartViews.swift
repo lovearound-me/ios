@@ -14,13 +14,15 @@ struct PartView: View {
     var body: some View {
         Group {
             if let device, let part, let kind = part.known {
-                List {
-                    Section {
-                        AppliedLine(device: device, light: kind == .light)
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                ScrollViewReader { scroll in
+                    List {
+                        Section {
+                            AppliedLine(device: device)
+                                .listRowBackground(Color.clear)
+                                .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                        }
+                        page(kind, device, part, scroll)
                     }
-                    page(kind, device, part)
                 }
                 .scrollContentBackground(.hidden)
                 .safeAreaInset(edge: .bottom) {
@@ -28,7 +30,7 @@ struct PartView: View {
                         Button {
                             Task { await model.preview(device) }
                         } label: {
-                            Label(tr("Проверить"), systemImage: "heart.fill")
+                            Label(tr("Пробное сердечко"), systemImage: "heart.fill")
                         }
                         .buttonStyle(WideButton(filled: true))
                         .shadow(color: Theme.link.opacity(0.28), radius: 9, y: 6)
@@ -50,10 +52,10 @@ struct PartView: View {
     }
 
     @ViewBuilder
-    private func page(_ kind: PartKind, _ device: Device, _ part: DevicePart) -> some View {
+    private func page(_ kind: PartKind, _ device: Device, _ part: DevicePart, _ scroll: ScrollViewProxy) -> some View {
         let its = PartSetter(model: model, device: device, part: part)
         switch kind {
-        case .light: LightPage(its: its)
+        case .light: LightPage(its: its, scroll: scroll)
         case .sound: SoundPage(its: its)
         case .vibration: VibrationPage(its: its)
         case .motion: MotionPage(its: its)
@@ -72,8 +74,36 @@ struct PartSetter {
     let part: DevicePart
 
     func has(_ setting: String) -> Bool { part.has(setting) }
-    func value(_ setting: String) -> JSONValue { device.value(part, setting) }
+    /// As the model has it now: `device` is a copy from the last drawing, and
+    /// two changes in a row would undo each other.
+    func value(_ setting: String) -> JSONValue {
+        (model.devices.first { $0.id == device.id } ?? device).value(part, setting)
+    }
     func put(_ setting: String, _ value: JSONValue) { model.setValue(device.id, part, setting, value) }
+
+    /// Changes one field of the night light and leaves the rest; nothing if it
+    /// went off by now. One without a color gets the color its row shows.
+    func putNight(_ field: String, _ value: JSONValue) {
+        let now = self.value("idle")
+        guard now["brightness"]?.int != nil, now[field] != value else { return }
+        let color = JSONValue.string(now["color"]?.string ?? Catalog.pink)
+        if let new = now.with("color", color)?.with(field, value) { put("idle", new) }
+    }
+
+    /// The night light on or off; on, it is as it was before, or the heart's
+    /// color, dim.
+    func switchNight(_ on: Bool) {
+        let now = value("idle")
+        guard on else {
+            if now["brightness"]?.int != nil { model.nightLights.remember(device.id, part.id, now) }
+            put("idle", .string("off"))
+            return
+        }
+        let last = model.nightLights.last(device.id, part.id)
+        let color = [last?["color"]?.string, text("color")].compactMap { $0 }.first { Catalog.color($0) != nil } ?? Catalog.pink
+        let level = min(max(last?["brightness"]?.int ?? 10, 1), 100)
+        put("idle", .object(["color": .string(color), "brightness": .int(level)]))
+    }
 
     func bool(_ setting: String) -> Binding<Bool> {
         Binding(get: { value(setting).bool ?? false }, set: { put(setting, .bool($0)) })
@@ -93,11 +123,10 @@ struct PartSetter {
     func text(_ setting: String) -> String { value(setting).string ?? "" }
 }
 
-/// «Уже светится так», or that the change waits for the device.
+/// «Настройки применены», or that the change waits for the device.
 struct AppliedLine: View {
     @EnvironmentObject var model: AppModel
     let device: Device
-    var light = false
 
     private var reachable: Bool {
         device.throughPhone ? model.toys.near.contains(device.id) : device.online == true
@@ -105,17 +134,19 @@ struct AppliedLine: View {
 
     var body: some View {
         if device.isApplied {
-            Label(light ? tr("«{name}» уже светится так", ["name": device.name]) : tr("Устройство уже так настроено"),
-                  systemImage: "checkmark")
+            Label(tr("Настройки применены"), systemImage: "checkmark")
                 .font(.app(14))
                 .foregroundStyle(Theme.ok)
                 .accessibilityIdentifier("appliedLine")
         } else {
-            Label(reachable ? tr("Передаём устройству…")
-                  : tr("Сейчас не на связи. Применится, когда устройство выйдет на связь."),
-                  systemImage: "clock")
+            Label {
+                Text(reachable ? tr("Передаём устройству…")
+                     : tr("Сейчас не на связи. Применится, когда устройство выйдет на связь."))
+                    .foregroundStyle(Theme.ink)
+            } icon: {
+                Image(systemName: "clock").foregroundStyle(Theme.star)
+            }
                 .font(.app(14))
-                .foregroundStyle(Theme.star)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -125,94 +156,151 @@ struct AppliedLine: View {
     }
 }
 
-/// «Свет»: on, a color of the twelve or a different one each time, the
-/// device's own effects, brightness, speed, how long, a night light.
+/// «Свет»: two sections, each a switch with its settings under it while it is
+/// on. A heart: the device's own effects, a color, brightness; a night light:
+/// a color, brightness. How fast an effect goes and how long it lasts is the
+/// device's own business.
 private struct LightPage: View {
     let its: PartSetter
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 6)
+    let scroll: ScrollViewProxy
 
     var body: some View {
+        let on = its.bool("on")
         Section {
-            Toggle(tr("Светиться на сердечко"), isOn: its.bool("on"))
+            Toggle(tr("Светиться на сердечко"), isOn: on)
                 .accessibilityIdentifier("partOn")
+            if on.wrappedValue { heart }
         }
         .listRowBackground(Theme.field)
-        if its.has("color") {
-            Section(tr("Цвет")) {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(Palette.all.indices, id: \.self) { i in
-                        let hex = Catalog.hex(i)
-                        Button { its.put("color", .string(hex)) } label: {
-                            swatch(Color(hex: Palette.all[i].color), picked: its.text("color").uppercased() == hex)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Palette.all[i].name)
-                        .accessibilityIdentifier("color-\(i)")
-                        .accessibilityAddTraits(its.text("color").uppercased() == hex ? .isSelected : [])
-                    }
-                }
-                .padding(.vertical, 6)
-                Button { its.put("color", .string("random")) } label: {
+        if its.has("idle") {
+            Section { nightLight }
+                .listRowBackground(Theme.field)
+        }
+    }
+
+    @ViewBuilder
+    private var heart: some View {
+        let effects = its.has("effect") ? its.part.effects ?? [] : []
+        let effect = its.text("effect")
+        if !effects.isEmpty {
+            Chips(options: effects, picked: effect, name: { Catalog.effect($0, its.part) }) { its.put("effect", .string($0)) }
+        }
+        // A rainbow, or an effect the device says so of, has its own colors:
+        // none to pick.
+        if its.has("color"), effects.isEmpty || Catalog.usesColor(effect, its.part) {
+            ColorRow(title: tr("Цвет"), id: "color", color: its.text("color"), random: true, scroll: scroll) {
+                its.put("color", .string($0))
+            }
+        }
+        if its.has("brightness") { LevelRow(title: tr("Яркость"), value: its.level("brightness"), range: 1...100, percent: true) }
+        if its.has("auto_brightness") { Toggle(tr("Яркость по освещению"), isOn: its.bool("auto_brightness")) }
+    }
+
+    @ViewBuilder
+    private var nightLight: some View {
+        let idle = its.value("idle")
+        let level = idle["brightness"]?.int
+        Toggle(tr("Ночник между сердечками"), isOn: Binding(get: { level != nil }, set: { its.switchNight($0) }))
+            .accessibilityIdentifier("nightLight")
+        if let level {
+            ColorRow(title: tr("Цвет ночника"), id: "nightColor", color: idle["color"]?.string ?? Catalog.pink, scroll: scroll) {
+                its.putNight("color", .string($0))
+            }
+            LevelRow(title: tr("Яркость ночника"), value: Binding(get: { Double(level) }, set: { its.putNight("brightness", .int(Int($0.rounded()))) }),
+                     range: 1...100, percent: true)
+        }
+    }
+}
+
+/// A color: the one it has now; a tap opens the twelve under it, another
+/// closes them. With `random`, also a different one for every heart.
+private struct ColorRow: View {
+    let title: String
+    let id: String
+    let color: String
+    var random = false
+    let scroll: ScrollViewProxy
+    let pick: (String) -> Void
+    @State private var open = false
+
+    private var isRandom: Bool { random && color == "random" }
+
+    var body: some View {
+        let index = Palette.all.indices.first { Catalog.hex($0) == color.uppercased() }
+        DisclosureGroup(isExpanded: $open) {
+            ColorSwatches(selection: Binding(get: { index ?? -1 }, set: { pick(Catalog.hex($0)) }), id: id)
+                .id(random ? id : id + "Last")
+            if random {
+                Button { pick("random") } label: {
                     HStack(spacing: 10) {
-                        Circle()
-                            .fill(AngularGradient(colors: [0xF07A62, 0xE5A93B, 0x6FAE7C, 0x3FB3A8, 0x4E9BD8, 0x9B83DD, 0xE86A9A, 0xF07A62].map { Color(hex: $0) },
-                                                  center: .center))
-                            .frame(width: 22, height: 22)
-                        Text(tr("Каждый раз другой")).foregroundStyle(Theme.ink)
+                        ColorDot(color: nil, size: 22)
+                        Text(tr("Случайный цвет")).foregroundStyle(Theme.ink)
                         Spacer()
-                        if its.text("color") == "random" {
+                        if isRandom {
                             Image(systemName: "checkmark").font(.app(15, weight: .bold)).foregroundStyle(Theme.link)
                         }
                     }
                 }
-                .accessibilityIdentifier("colorRandom")
+                .accessibilityIdentifier(id + "Random")
+                .accessibilityAddTraits(isRandom ? .isSelected : [])
+                .id(id + "Last")
             }
-            .listRowBackground(Theme.field)
+        } label: {
+            Text(title)
         }
-        Section(tr("Как")) {
-            if its.has("effect"), let effects = its.part.effects, !effects.isEmpty {
-                Chips(options: effects, picked: its.text("effect"), name: Catalog.effect) { its.put("effect", .string($0)) }
-            }
-            if its.has("brightness") { LevelRow(title: tr("Яркость"), value: its.level("brightness"), range: 1...100, percent: true) }
-            if its.has("speed") { LevelRow(title: tr("Скорость"), value: its.level("speed"), range: 1...100) }
-            if its.has("duration") {
-                StepRow(title: tr("Сколько светится"), value: its.int("duration"), range: 1...60, text: Catalog.seconds_)
-            }
-            if its.has("auto_brightness") { Toggle(tr("Яркость по освещению"), isOn: its.bool("auto_brightness")) }
-        }
-        .listRowBackground(Theme.field)
-        if its.has("idle") {
-            Section {
-                Toggle(tr("Ночник между сердечками"), isOn: night)
-                    .accessibilityIdentifier("nightLight")
-                if its.value("idle")["brightness"] != nil {
-                    LevelRow(title: tr("Яркость ночника"), value: nightLevel, range: 1...100, percent: true)
-                }
-            }
-            .listRowBackground(Theme.field)
+        .disclosureGroupStyle(ColorDisclosure(color: isRandom ? nil : Catalog.color(color) ?? .clear,
+                                              name: isRandom ? tr("Случайный цвет") : index.map { Palette.all[$0].name } ?? color, id: id))
+        .onChange(of: open) { _, open in
+            // They may open behind the button at the bottom, as if the tap did nothing.
+            guard open else { return }
+            DispatchQueue.main.async { withAnimation { scroll.scrollTo(id + "Last") } }
         }
     }
+}
 
-    private var night: Binding<Bool> {
-        Binding(get: { its.value("idle")["brightness"] != nil }, set: { on in
-            let color = Catalog.color(its.text("color")) == nil ? Catalog.pink : its.text("color")
-            its.put("idle", on ? .object(["color": .string(color), "brightness": .int(10)]) : .string("off"))
-        })
+/// A color's circle; nil is a different one each time.
+private struct ColorDot: View {
+    let color: Color?
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let color {
+                Circle().fill(color)
+            } else {
+                Circle().fill(AngularGradient(colors: [0xF07A62, 0xE5A93B, 0x6FAE7C, 0x3FB3A8, 0x4E9BD8, 0x9B83DD, 0xE86A9A, 0xF07A62].map { Color(hex: $0) },
+                                              center: .center))
+            }
+        }
+        .frame(width: size, height: size)
     }
+}
 
-    private var nightLevel: Binding<Double> {
-        Binding(get: { Double(its.value("idle")["brightness"]?.int ?? 10) }, set: { new in
-            let color = its.value("idle")["color"] ?? .string(Catalog.pink)
-            its.put("idle", .object(["color": color, "brightness": .int(Int(new.rounded()))]))
-        })
-    }
+/// «Цвет ● ⌄»: the row shows and hides what is under it, with no line
+/// between. A real DisclosureGroup, so VoiceOver says whether it is expanded.
+private struct ColorDisclosure: DisclosureGroupStyle {
+    let color: Color?
+    let name: String
+    let id: String
 
-    private func swatch(_ color: Color, picked: Bool) -> some View {
-        Circle()
-            .fill(color)
-            .frame(width: 36, height: 36)
-            .overlay(Circle().strokeBorder(Theme.field, lineWidth: picked ? 3 : 0))
-            .overlay(Circle().stroke(Theme.ink, lineWidth: picked ? 2 : 0))
+    func makeBody(configuration: Configuration) -> some View {
+        Button { withAnimation { configuration.isExpanded.toggle() } } label: {
+            HStack(spacing: 10) {
+                configuration.label.foregroundStyle(Theme.ink)
+                Spacer()
+                ColorDot(color: color, size: 24)
+                Image(systemName: configuration.isExpanded ? "chevron.up" : "chevron.down")
+                    .font(.app(13, weight: .semibold))
+                    .foregroundStyle(Theme.muted)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityValue(name)
+        .accessibilityIdentifier(id)
+        .listRowSeparator(configuration.isExpanded ? .hidden : .automatic, edges: .bottom)
+        if configuration.isExpanded {
+            configuration.content.listRowSeparator(.hidden, edges: .top)
+        }
     }
 }
 
@@ -299,7 +387,7 @@ private struct ScreenPage: View {
         Section {
             if its.has("brightness") { LevelRow(title: tr("Яркость"), value: its.level("brightness"), range: 1...100, percent: true) }
             if its.has("effect"), let effects = its.part.effects, !effects.isEmpty {
-                Chips(options: effects, picked: its.text("effect"), name: Catalog.effect) { its.put("effect", .string($0)) }
+                Chips(options: effects, picked: its.text("effect"), name: { Catalog.effect($0, its.part) }) { its.put("effect", .string($0)) }
             }
         } header: {
             Text(tr("Когда приходит сердечко"))
@@ -463,7 +551,8 @@ struct Chips: View {
     }
 }
 
-/// A slider with its name and, for brightness and the like, the percent.
+/// A slider as wide as the row, its name over it and, for brightness and the
+/// like, the percent.
 struct LevelRow: View {
     let title: String
     @Binding var value: Double
@@ -471,16 +560,18 @@ struct LevelRow: View {
     var percent = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text(title).foregroundStyle(Theme.ink)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).foregroundStyle(Theme.ink)
+                Spacer()
+                if percent {
+                    Text("\(Int(value))%")
+                        .font(.app(15).monospacedDigit())
+                        .foregroundStyle(Theme.muted)
+                }
+            }
             Slider(value: $value, in: range, step: 1)
                 .accessibilityLabel(title)
-            if percent {
-                Text("\(Int(value))%")
-                    .font(.app(15).monospacedDigit())
-                    .foregroundStyle(Theme.muted)
-                    .frame(width: 44, alignment: .trailing)
-            }
         }
     }
 }
