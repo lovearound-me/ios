@@ -1,13 +1,17 @@
-# Builds the watch and the iPhone apps for the simulator, taps through them on
-# made-up data and takes a screenshot of every screen (artifact "screenshots").
-# No signing, nothing is uploaded to Apple.
+# Builds the watch and the iPhone apps for the simulator and taps through them
+# on made-up data, on a clean machine. Only when started by hand (Actions →
+# build → Run workflow, or `gh workflow run build`): everyday tests run on a
+# Mac, faster (scripts/test.sh). With "screenshots" on, also takes a picture of
+# every screen (artifact "screenshots"). Nothing is uploaded to Apple.
 name: build
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
+    inputs:
+      screenshots:
+        description: A screenshot of every screen (about 18 minutes more)
+        type: boolean
+        default: false
 
 concurrency:
   group: build-${{ github.ref }}
@@ -20,6 +24,10 @@ jobs:
     # iPhone app; GitHub's xcode-27 preview image crashed the test runner.
     runs-on: macos-26
     timeout-minutes: 75
+    env:
+      # Signed to run locally. Unsigned (CODE_SIGNING_ALLOWED=NO) the watch
+      # widgets have no bundle identifier, and watchOS 27 stops them.
+      SIGN: CODE_SIGN_IDENTITY=-
     defaults:
       run:
         shell: bash
@@ -46,20 +54,20 @@ jobs:
         run: |
           xcodebuild -project LoveAround.xcodeproj -scheme LoveAroundWatch \
             -destination 'generic/platform=watchOS Simulator' \
-            -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet build
+            -derivedDataPath build "$SIGN" -quiet build
 
       - name: Build the iPhone app (the watch app inside)
         id: phone
         run: |
           xcodebuild -project LoveAround.xcodeproj -scheme LoveAround \
             -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet build
+            -derivedDataPath build "$SIGN" -quiet build
 
       - name: Watch UI tests on made-up data
         run: |
           udid=$(scripts/simulator.py watchOS)
           xcodebuild test -project LoveAround.xcodeproj -scheme LoveAroundWatch \
-            -destination "id=$udid" -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            -destination "id=$udid" -derivedDataPath build "$SIGN" \
             -only-testing:LoveAroundWatchUITests/DemoUITests -resultBundlePath build/watch-ui-tests.xcresult -quiet
 
       # Each app's tests and the screenshots run even if the other's tests fail.
@@ -68,21 +76,22 @@ jobs:
         run: |
           udid=$(scripts/simulator.py iOS)
           xcodebuild test -project LoveAround.xcodeproj -scheme LoveAround \
-            -destination "id=$udid" -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            -destination "id=$udid" -derivedDataPath build "$SIGN" \
             -only-testing:LoveAroundUITests/AnyoneWaitTests \
+            -only-testing:LoveAroundUITests/HiddenLostTests \
             -only-testing:LoveAroundUITests/ToyMessagesTests \
             -only-testing:LoveAroundUITests/UnsavedValuesTests \
             -only-testing:LoveAroundUITests/NightLightsTests \
             -only-testing:LoveAroundUITests/PhoneDemoUITests -resultBundlePath build/phone-ui-tests.xcresult -quiet
 
       - name: Screenshots
-        if: ${{ !cancelled() && steps.watch.outcome == 'success' && steps.phone.outcome == 'success' }}
+        if: ${{ inputs.screenshots && !cancelled() && steps.watch.outcome == 'success' && steps.phone.outcome == 'success' }}
         run: |
           scripts/screenshots.sh build/Build/Products/Debug-watchsimulator/LoveAround.app shots/watch
           scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/LoveAround.app shots/phone
 
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ inputs.screenshots && !cancelled() }}
         with:
           name: screenshots
           path: shots

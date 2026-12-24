@@ -3,6 +3,7 @@
 
   scripts/simulator.py watchOS   any Apple Watch
   scripts/simulator.py iOS       an iPhone, a plain "Pro" one if there is one
+  scripts/simulator.py iOS NAME  one like it called NAME, made if there is none
 """
 import json
 import subprocess
@@ -13,6 +14,11 @@ def simctl(*args):
     out = subprocess.run(["xcrun", "simctl", "list", *args, "-j"],
                          check=True, capture_output=True, text=True).stdout
     return json.loads(out)
+
+
+def simctl_create(*args):
+    return subprocess.run(["xcrun", "simctl", "create", *args],
+                          check=True, capture_output=True, text=True).stdout.strip()
 
 
 def version(runtime):
@@ -35,6 +41,12 @@ for v in sorted({version(r) for r in runtimes}, reverse=True):
     if found:
         d, r = found[0]
         print(f"{d['name']} on {platform} {r['version']}", file=sys.stderr)
-        print(d["udid"])
+        if len(sys.argv) > 2:
+            name = sys.argv[2]
+            mine = [m for r in runtimes if version(r) == v
+                    for m in devices.get(r["identifier"], []) if m["name"] == name]
+            print(mine[0]["udid"] if mine else simctl_create(name, d["deviceTypeIdentifier"], r["identifier"]))
+        else:
+            print(d["udid"])
         sys.exit()
 sys.exit(f"no {platform} simulator")

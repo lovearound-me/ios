@@ -1,7 +1,7 @@
 import XCTest
 
 /// Taps through the app on made-up data (`--demo`): nothing reaches the
-/// server. Runs in GitHub Actions on every push.
+/// server. Runs in scripts/test.sh and GitHub Actions.
 final class DemoUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false

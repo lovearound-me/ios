@@ -161,20 +161,30 @@ On a Mac with Xcode 16+:
     xcodegen generate
     open LoveAround.xcodeproj
 
-GitHub Actions (`.github/workflows/build.yml`) builds both apps for the
-simulator on every push, runs the UI tests on made-up data and takes a
-screenshot of every screen in Russian and English (artifact `screenshots`).
-`AnyoneWaitTests` there checks the rules of «Кому-нибудь»'s hour without the app.
-`HiddenLostTests`, as quick, checks which «Нет связи с …» hints put away by hand
-stay away; the workflow doesn't run it yet (`-only-testing:LoveAroundUITests/HiddenLostTests`).
+Before a push, run every test on made-up data on the Mac:
+
+    scripts/test.sh
+
+It builds once and runs the tests side by side on simulators of its own
+(`PHONES=2` for fewer at once). `AnyoneWaitTests` there checks the rules of
+«Кому-нибудь»'s hour without the app; `HiddenLostTests`, which «Нет связи с …»
+hints put away by hand stay away.
+
+GitHub Actions (`.github/workflows/build.yml`) does the same on a clean machine,
+only when started by hand: `gh workflow run build`, with `-f screenshots=true`
+also a screenshot of every screen in Russian and English (artifact `screenshots`).
+
 Locally, the iPhone app (the scheme `LoveAround` builds the watch app inside
 it; `LoveAroundWatch` builds the watch app alone):
 
     xcodebuild -project LoveAround.xcodeproj -scheme LoveAround \
       -destination 'generic/platform=iOS Simulator' \
-      -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      -derivedDataPath build CODE_SIGN_IDENTITY=- build
     scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/LoveAround.app shots/phone
     scripts/screenshots.sh build/Build/Products/Debug-watchsimulator/LoveAround.app shots/watch
+
+Never test a build made with `CODE_SIGNING_ALLOWED=NO`: unsigned, the watch
+widgets have no bundle identifier, and watchOS 27 stops them.
 
 Always build into `build`, one folder per workspace, and reuse it: a new
 `-derivedDataPath` for each round takes up to 3 GB and starts cold. Compiled code
@@ -183,7 +193,7 @@ is also shared between workspaces through `~/Library/Caches/LoveAround/Compilati
 the next build fills it again.
 
 UI tests tap through the apps in a simulator. `PhoneDemoUITests` and
-`DemoUITests` (made-up data) run in CI. On a Mac only, against the real
+`DemoUITests` (made-up data) run in `scripts/test.sh` and CI. On a Mac only, against the real
 server (see the files for how): `PhoneLiveUITests` opens the test account
 with a one-hour ID token, sends one heart and signs out; `LiveUITests` signs
 the watch in by code, sends one heart and signs out.
