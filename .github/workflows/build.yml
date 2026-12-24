@@ -66,9 +66,18 @@ jobs:
       - name: Watch UI tests on made-up data
         run: |
           udid=$(scripts/simulator.py watchOS)
-          xcodebuild test -project LoveAround.xcodeproj -scheme LoveAroundWatch \
-            -destination "id=$udid" -derivedDataPath build "$SIGN" \
-            -only-testing:LoveAroundWatchUITests/DemoUITests -resultBundlePath build/watch-ui-tests.xcresult -quiet
+          # A watch still starting up sometimes refuses to open the tests ("Busy",
+          # 19 and 24 December). So start it first, and if the tests still
+          # couldn't open, try once more. A test that fails is not repeated.
+          xcrun simctl bootstatus "$udid" -b
+          watch_tests() {
+            rm -rf build/watch-ui-tests.xcresult
+            xcodebuild test -project LoveAround.xcodeproj -scheme LoveAroundWatch \
+              -destination "id=$udid" -derivedDataPath build "$SIGN" \
+              -only-testing:LoveAroundWatchUITests/DemoUITests -resultBundlePath build/watch-ui-tests.xcresult -quiet \
+              2>&1 | tee build/watch-tests.log
+          }
+          watch_tests || { grep -q "Failed to install or launch the test runner" build/watch-tests.log && watch_tests; }
 
       # Each app's tests and the screenshots run even if the other's tests fail.
       - name: iPhone UI tests on made-up data
